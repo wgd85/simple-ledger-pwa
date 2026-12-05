@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import {
+  convertSinoWords,
+  extractAmount,
+  extractDate,
+  normalizeText,
+  parseLedgerText,
+  sinoToNumber,
+} from '../lib/ai-parser';
+import { createEmptyState } from '../lib/model';
+
+const NOW = new Date(2026, 11, 5, 10, 30, 0); // 2026-12-05 (토)
+const state = createEmptyState(NOW, 0);
+const ctx = { now: NOW, state };
+
+const amountOf = (text: string) => extractAmount(normalizeText(text))?.amount;
+const money = (text: string) => extractAmount(convertSinoWords(normalizeText(text)))?.amount;
+
+describe('금액 파싱', () => {
+  const cases: [string, number][] = [
+    ['21,700원', 21700],
+    ['100만 원', 1000000],
+    ['3만5천원', 35000],
+    ['2.5만', 25000],
+    ['1억 2천만원', 120000000],
+    ['15,000', 15000],
+    ['12000원', 12000],
+    ['만원', 10000],
+    ['지하철 1,400원', 1400],
+    ['2잔 마시고 15,000원', 15000],
+    ['5,000', 5000],
+  ];
+
+  for (const [text, expected] of cases) {
+    it(`"${text}" → ${expected}`, () => {
+      expect(amountOf(text)).toBe(expected);
+    });
+  }
+
+  it('한글 수사: 삼만오천 → 35000', () => {
+    expect(sinoToNumber('삼만오천')).toBe(35000);
+    expect(money('삼만오천원')).toBe(35000);
+  });
+
+  it('한글 수사: 만오천 → 15000', () => {
+    expect(money('만오천원')).toBe(15000);
+  });
+
+  it('숫자 뒤의 만은 한글 수사로 바꾸지 않는다 (2만원 ≠ 210000원)', () => {
+    expect(convertSinoWords('2만원')).toBe('2만원');
+    expect(money('2만원')).toBe(20000);
+  });
+
+  it('금액이 없으면 null', () => {
+    expect(extractAmount(normalizeText('오늘 커피 마셨어'))).toBeNull();
+  });
+});
+
+describe('날짜 파싱', () => {
+  it('오늘', () => {
+    expect(extractDate('오늘 커피 4,500원', NOW)?.iso).toBe('2026-12-05');
+  });
+  it('어제', () => {
+    expect(extractDate('어제 커피 4,500원', NOW)?.iso).toBe('2026-12-04');
+  });
+  it('그저께', () => {
+    expect(extractDate('그저께 커피 4,500원', NOW)?.iso).toBe('2026-12-03');
+  });
+  it('3일 전', () => {
+    expect(extractDate('3일 전 커피 4,500원', NOW)?.iso).toBe('2026-12-02');
+  });
+  it('12월 3일', () => {
+    expect(extractDate('12월 3일 커피 4,500원', NOW)?.iso).toBe('2026-12-03');
+  });
+  it('날짜가 없으면 null', () => {
+    expect(extractDate('커피 4,500원', NOW)).toBeNull();
+  });
+});
+
+describe('한 줄 입력 분류', () => {
+  it('치과 21,700원 지출', () => {
+    const result = parseLedgerText('치과에서 21,700원 썼어', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'expense',
+      amount: 21700,
+      merchant: '치과',
+      category: '의료',
+      account: '국민카드',
+      date: '2026-12-05',
+    });
+    expect(result.reply).toContain('의료');
+  });
+
+  it('월급 100만 원 수입', () => {
+    const result = parseLedgerText('오늘 월급 100만 원 들어왔어', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'income',
+      amount: 1000000,
+      merchant: '월급',
+      category: '급여',
+      account: '국민은행',
+      date: '2026-12-05',
+    });
+  });
+
+  it('이체는 수입/지출에 잡히지 않는다', () => {
+    const result = parseLedgerText('국민은행에서 카카오뱅크로 30만 원 이체했어', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'transfer',
+      amount: 300000,
+      account: '국민은행',
+      toAccount: '카카오뱅크',
+    });
+  });
+
+  it('현금 결제와 상점 추론', () => {
+    const result = parseLedgerText('현금으로 김밥 4,500원', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'expense',
+      amount: 4500,
+      merchant: '김밥',
+      category: '식비',
+      account: '현금',
+    });
+  });
+
+  it('3만5천원 표기와 카페 분류', () => {
+    const result = parseLedgerText('어제 스타벅스에서 3만5천원 썼어', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'expense',
+      amount: 35000,
+      merchant: '스타벅스',
+      category: '카페',
+      date: '2026-12-04',
+    });
+  });
+
+  it('2.5만 표기', () => {
+    const result = parseLedgerText('무신사 2.5만', ctx);
+    expect(result.tx?.amount).toBe(25000);
+    expect(result.tx?.category).toBe('쇼핑');
+  });
+
+  it('금액이 없으면 기록하지 않고 되묻는다', () => {
+    const result = parseLedgerText('치과에서 썼어', ctx);
+    expect(result.tx).toBeNull();
+    expect(result.missing).toContain('amount');
+    expect(result.reply).toContain('금액');
+  });
+
+  it('빈 입력은 안내 문구', () => {
+    const result = parseLedgerText('   ', ctx);
+    expect(result.tx).toBeNull();
+    expect(result.confidence).toBe(0);
+  });
+
+  it('상세 칩에 분류·수단·날짜가 담긴다', () => {
+    const result = parseLedgerText('치과에서 21,700원 썼어', ctx);
+    expect(result.detail.map((d) => d.label)).toEqual(['분류', '수단', '날짜']);
+  });
+});

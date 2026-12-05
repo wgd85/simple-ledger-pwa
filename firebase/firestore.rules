@@ -1,0 +1,22 @@
+rules_version = '2';
+
+// 참고용 보안 규칙 — Firebase를 붙일 때 배포한다.
+// 장부는 사용자(또는 기기 토큰)별 문서 하나에만 접근할 수 있게 한다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /ledgers/{ledgerId} {
+      allow read, write: if request.auth != null && request.auth.uid == ledgerId
+        && request.resource.data.keys().hasOnly(['data', 'updatedAt'])
+        && request.resource.data.data is map;
+
+      match /transactions/{txId} {
+        allow read, write: if request.auth != null && request.auth.uid == ledgerId;
+      }
+    }
+
+    // 그 밖의 경로는 전부 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
