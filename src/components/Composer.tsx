@@ -13,7 +13,7 @@ interface Props {
   showExamples: boolean;
 }
 
-const EXAMPLES = ['치과에서 21,700원 썼어', '오늘 월급 100만 원 들어왔어', '지하철 1,400원'];
+const EXAMPLES = ['치과 21,700원', '월급 100만 원', '지하철 1,400원'];
 
 export function Composer({
   value,

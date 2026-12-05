@@ -45,7 +45,7 @@ export function Header({ now, voiceOn, hudOn, onToggleVoice, onToggleHud, onOpen
           {voiceOn ? <SpeakerIcon width={18} height={18} /> : <SpeakerOffIcon width={18} height={18} />}
         </button>
         <button type="button" className="ghost-btn" onClick={onOpenExport}>
-          상세 · 내보내기
+          <span className="export-label-full">상세 · </span>내보내기
         </button>
       </div>
     </header>
