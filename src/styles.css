@@ -2447,3 +2447,6 @@ td.invest {
     text-overflow: ellipsis;
   }
 }
+.topbar .account-emoji {
+  margin-right: 4px;
+}
