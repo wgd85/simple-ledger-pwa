@@ -63,7 +63,7 @@ input {
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
-  padding-bottom: calc(248px + var(--safe-bottom));
+  padding-bottom: calc(212px + var(--safe-bottom));
   overflow-x: hidden;
 }
 
@@ -346,6 +346,7 @@ input {
   font-size: 11px;
   line-height: 1.5;
   color: var(--dim);
+  word-break: keep-all;
 }
 
 .metric-sub.neg {
@@ -447,7 +448,8 @@ input {
   line-height: 1.62;
   color: #e9eef3;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .bubble p {
