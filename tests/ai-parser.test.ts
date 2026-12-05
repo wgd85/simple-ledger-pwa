@@ -154,6 +154,18 @@ describe('한 줄 입력 분류', () => {
     expect(result.confidence).toBe(0);
   });
 
+  it('고정지출 이름은 계좌·카테고리까지 그대로 따라간다', () => {
+    const result = parseLedgerText('관리비 12만 원 결제됐어', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'expense',
+      amount: 120000,
+      merchant: '관리비',
+      category: '주거',
+      account: '국민은행',
+      fixedId: 'utility',
+    });
+  });
+
   it('상세 칩에 분류·수단·날짜가 담긴다', () => {
     const result = parseLedgerText('치과에서 21,700원 썼어', ctx);
     expect(result.detail.map((d) => d.label)).toEqual(['분류', '수단', '날짜']);

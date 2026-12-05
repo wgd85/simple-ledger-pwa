@@ -63,7 +63,7 @@ input {
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
-  padding-bottom: calc(220px + var(--safe-bottom));
+  padding-bottom: calc(248px + var(--safe-bottom));
   overflow-x: hidden;
 }
 

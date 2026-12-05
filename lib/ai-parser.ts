@@ -18,6 +18,8 @@ export interface ParsedTransaction {
   toAccount?: string;
   date: string;
   memo?: string;
+  /** 고정지출과 이름이 일치하면 연결되는 id */
+  fixedId?: string;
 }
 
 export interface ParseDetail {
@@ -475,7 +477,8 @@ export function extractMerchant(
 function upcomingFixedNote(summary: ReturnType<typeof computeSummary>, now: Date): string | null {
   const soon = summary.remainingFixed.find((f) => f.day - now.getDate() <= 3);
   if (!soon) return null;
-  return `${soon.name} ${wonKo(soon.amount)}가 ${soon.day}일에 나가요.`;
+  const when = soon.dueToday ? '오늘' : `${soon.day}일에`;
+  return `${soon.name} ${wonKo(soon.amount)}이 ${when} 나가요.`;
 }
 
 export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: Date): string {
@@ -559,14 +562,19 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     category = type === 'income' ? '수입' : type === 'transfer' ? '이체' : '기타';
   }
 
+  const resolvedMerchant = categoryInfo.merchant ?? merchant;
+  const fixedMatch =
+    type === 'expense' ? ctx.state.fixed.find((f) => f.name === resolvedMerchant) : undefined;
+
   const parsed: ParsedTransaction = {
     type,
     amount: amountMatch.amount,
-    merchant: categoryInfo.merchant ?? merchant,
-    category,
-    account,
+    merchant: resolvedMerchant,
+    category: fixedMatch ? fixedMatch.category : category,
+    account: fixedMatch ? fixedMatch.account : account,
     toAccount,
     date: dateMatch?.iso ?? toISODate(now),
+    fixedId: fixedMatch?.id,
   };
 
   const reply = buildReply(parsed, ctx.state, now);
