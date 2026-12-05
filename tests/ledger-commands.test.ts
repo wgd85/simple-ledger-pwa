@@ -44,6 +44,7 @@ describe('복합 문장 다중 기록', () => {
     expect(result.items[1]).toMatchObject({ merchant: '마트', category: '생활' });
     expect(result.items[2]).toMatchObject({ merchant: '월급', category: '급여' });
     expect(result.reply).toContain('3건');
+    expect(result.reply).toContain('마트 32,000원 · 생활');
     expect(result.reply).toContain('이번 달 지출');
   });
 

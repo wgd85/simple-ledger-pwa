@@ -742,8 +742,8 @@ function buildManyReply(items: ParsedTransaction[], state: LedgerState, now: Dat
   const summary = computeSummary({ ...state, transactions: [...state.transactions, ...preview] }, now);
   const lines = items.map((item) => {
     const label = item.type === 'income' ? '수입' : item.type === 'transfer' ? '이체' : item.category;
-    const who = item.merchant && item.merchant !== label ? `${item.merchant} · ${label}` : label;
-    return `· ${who} ${wonKo(item.amount)}`;
+    const named = item.merchant && item.merchant !== label;
+    return `· ${named ? item.merchant : label} ${wonKo(item.amount)}${named ? ` · ${label}` : ''}`;
   });
   return [
     `${items.length}건을 한 번에 기록했어요.`,
