@@ -79,4 +79,5 @@ export const TYPE_LABEL: Record<string, string> = {
   expense: '지출',
   income: '수입',
   transfer: '이체',
+  invest: '저축·투자',
 };

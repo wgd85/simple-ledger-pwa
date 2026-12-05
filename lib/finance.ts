@@ -34,6 +34,17 @@ export interface Summary {
   today: { count: number; expense: number; income: number };
 }
 
+/** 지출 합계에 넣는 거래인지 — INVEST·TRANSFER는 중복 집계를 막기 위해 뺀다. */
+export function isSpending(tx: Tx): boolean {
+  if (tx.flow_type) return tx.flow_type === 'EXPENSE';
+  return tx.type === 'expense';
+}
+
+export function isIncome(tx: Tx): boolean {
+  if (tx.flow_type) return tx.flow_type === 'INCOME';
+  return tx.type === 'income';
+}
+
 /** 은행·현금 계좌 잔고 (카드 계좌는 잔고가 아니라 청구 예정액으로 다룬다) */
 export function computeBalances(state: LedgerState): Record<string, number> {
   const balances: Record<string, number> = {};
@@ -41,13 +52,14 @@ export function computeBalances(state: LedgerState): Record<string, number> {
     if (a.kind !== 'credit') balances[a.name] = a.opening;
   }
   for (const tx of state.transactions) {
-    if (tx.type === 'income') {
+    if (isIncome(tx) && tx.type !== 'transfer') {
       if (balances[tx.account] !== undefined) balances[tx.account] += tx.amount;
-    } else if (tx.type === 'expense') {
-      if (balances[tx.account] !== undefined) balances[tx.account] -= tx.amount;
-    } else {
+    } else if (tx.type === 'transfer') {
       if (balances[tx.account] !== undefined) balances[tx.account] -= tx.amount;
       if (tx.toAccount && balances[tx.toAccount] !== undefined) balances[tx.toAccount] += tx.amount;
+    } else {
+      // 지출·저축·투자는 모두 통장에서 나가는 돈이다.
+      if (balances[tx.account] !== undefined) balances[tx.account] -= tx.amount;
     }
   }
   return balances;
@@ -67,15 +79,15 @@ export function computeSummary(state: LedgerState, now = new Date()): Summary {
   const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
 
   const monthTx = state.transactions.filter((t) => monthKey(t.date) === thisMonth);
-  const monthExpense = sumOf(monthTx, 'expense');
-  const monthIncome = sumOf(monthTx, 'income');
+  const monthExpense = monthTx.filter(isSpending).reduce((acc, t) => acc + t.amount, 0);
+  const monthIncome = monthTx.filter((t) => isIncome(t) && t.type !== 'transfer').reduce((acc, t) => acc + t.amount, 0);
 
   const creditCards = state.accounts
     .filter((a) => a.kind === 'credit')
     .map((a) => ({
       name: a.name,
       usage: monthTx
-        .filter((t) => t.type === 'expense' && t.account === a.name)
+        .filter((t) => isSpending(t) && t.account === a.name)
         .reduce((acc, t) => acc + t.amount, 0),
     }));
   const creditDue = creditCards.reduce((acc, c) => acc + c.usage, 0);
@@ -85,7 +97,7 @@ export function computeSummary(state: LedgerState, now = new Date()): Summary {
   const lastKey = monthKey(lastMonthDate);
   const dayLimit = now.getDate();
   const lastMonthSamePeriodExpense = state.transactions
-    .filter((t) => t.type === 'expense' && monthKey(t.date) === lastKey && fromISODate(t.date).getDate() <= dayLimit)
+    .filter((t) => isSpending(t) && monthKey(t.date) === lastKey && fromISODate(t.date).getDate() <= dayLimit)
     .reduce((acc, t) => acc + t.amount, 0);
 
   const paidFixedIds = new Set(monthTx.map((t) => t.fixedId).filter(Boolean) as string[]);
@@ -120,8 +132,8 @@ export function computeSummary(state: LedgerState, now = new Date()): Summary {
     available,
     today: {
       count: todayTx.length,
-      expense: sumOf(todayTx, 'expense'),
-      income: sumOf(todayTx, 'income'),
+      expense: todayTx.filter(isSpending).reduce((acc, t) => acc + t.amount, 0),
+      income: todayTx.filter((t) => isIncome(t) && t.type !== 'transfer').reduce((acc, t) => acc + t.amount, 0),
     },
   };
 }
@@ -169,12 +181,19 @@ export function sortTransactions(txs: Tx[]): Tx[] {
   return [...txs].sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)));
 }
 
-export function summarize(txs: Tx[]): { count: number; expense: number; income: number; transfer: number } {
+export function summarize(txs: Tx[]): {
+  count: number;
+  expense: number;
+  income: number;
+  transfer: number;
+  invest: number;
+} {
   return {
     count: txs.length,
-    expense: sumOf(txs, 'expense'),
-    income: sumOf(txs, 'income'),
+    expense: txs.filter(isSpending).reduce((acc, t) => acc + t.amount, 0),
+    income: txs.filter((t) => isIncome(t) && t.type !== 'transfer').reduce((acc, t) => acc + t.amount, 0),
     transfer: sumOf(txs, 'transfer'),
+    invest: sumOf(txs, 'invest'),
   };
 }
 

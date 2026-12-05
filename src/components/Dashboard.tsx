@@ -26,6 +26,7 @@ interface Props {
   onToggleVoice: () => void;
   onToggleHud: () => void;
   onOpenExport: () => void;
+  onOpenBackup: () => void;
 }
 
 export function Dashboard({
@@ -46,6 +47,7 @@ export function Dashboard({
   onToggleVoice,
   onToggleHud,
   onOpenExport,
+  onOpenBackup,
 }: Props) {
   const lastAiText = [...messages].reverse().find((m) => m.role === 'ai');
 
@@ -61,6 +63,7 @@ export function Dashboard({
           onToggleVoice={onToggleVoice}
           onToggleHud={onToggleHud}
           onOpenExport={onOpenExport}
+          onOpenBackup={onOpenBackup}
         />
 
         <main className="content">

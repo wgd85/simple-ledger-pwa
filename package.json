@@ -1,6 +1,6 @@
 {
   "name": "simple-ledger-pwa",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "돈톡 — 한 줄 입력으로 끝나는 AI 가계부 PWA",

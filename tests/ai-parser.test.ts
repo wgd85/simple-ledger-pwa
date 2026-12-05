@@ -168,6 +168,6 @@ describe('한 줄 입력 분류', () => {
 
   it('상세 칩에 분류·수단·날짜가 담긴다', () => {
     const result = parseLedgerText('치과에서 21,700원 썼어', ctx);
-    expect(result.detail.map((d) => d.label)).toEqual(['분류', '수단', '날짜']);
+    expect(result.detail.map((d) => d.label)).toEqual(['분류', '통계', '세무', '수단', '날짜']);
   });
 });

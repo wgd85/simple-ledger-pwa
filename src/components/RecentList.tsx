@@ -1,5 +1,7 @@
 import type { Tx } from '../../lib/model';
 import { isoToShort, num } from '../../lib/format';
+import { ACCOUNT_CODE_META, taxTagLabel } from '../../lib/taxonomy';
+import { CONFIRM_THRESHOLD } from '../../lib/dontok-prompt';
 
 interface Props {
   items: Tx[];
@@ -10,6 +12,7 @@ const TYPE_MARK: Record<Tx['type'], string> = {
   expense: '−',
   income: '+',
   transfer: '⇄',
+  invest: '↗',
 };
 
 export function RecentList({ items, onOpen }: Props) {
@@ -32,9 +35,18 @@ export function RecentList({ items, onOpen }: Props) {
                 {TYPE_MARK[tx.type]}
               </span>
               <div className="tx-main">
-                <b>{tx.merchant}</b>
+                <b>
+                  {tx.merchant}
+                  {tx.confidence < CONFIRM_THRESHOLD && (
+                    <span className="conf-badge" title={`분류 확신도 ${Math.round(tx.confidence * 100)}%`}>
+                      확인
+                    </span>
+                  )}
+                </b>
                 <span>
-                  {isoToShort(tx.date)} · {tx.category} · {tx.type === 'transfer' && tx.toAccount ? `${tx.account} → ${tx.toAccount}` : tx.account}
+                  {isoToShort(tx.date)} · {ACCOUNT_CODE_META[tx.account_code]?.label ?? tx.category}
+                  {tx.tax_tag ? ` · ${taxTagLabel(tx.tax_tag)}` : ''} ·{' '}
+                  {tx.type === 'transfer' && tx.toAccount ? `${tx.account} → ${tx.toAccount}` : tx.account}
                 </span>
               </div>
               <span className={`tx-amount ${tx.type}`}>

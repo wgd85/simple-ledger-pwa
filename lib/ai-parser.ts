@@ -7,7 +7,30 @@
 import type { Account, LedgerState, Tx, TxType } from './model';
 import { monthKey, toISODate } from './date-utils';
 import { computeSummary, summaryAfter } from './finance';
-import { wonKo, wonShort, TYPE_LABEL } from './format';
+import { wonKo, wonShort } from './format';
+import type {
+  AccountCode,
+  FlowType,
+  KosisCode,
+  OwnerType,
+  PaymentMethod,
+  TaxTag,
+} from './taxonomy';
+import {
+  ACCOUNT_CODE_META,
+  FLOW_LABEL,
+  KOSIS_LABEL,
+  PAYMENT_LABEL,
+  classifyText,
+  isAccountCode,
+  isKosisCode,
+  isPaymentMethod,
+  isTaxTag,
+  refinePayment,
+  refineTaxTag,
+  taxTagLabel,
+} from './taxonomy';
+import { buildDonTokSystemPrompt, buildDonTokUserPrompt } from './dontok-prompt';
 
 export interface ParsedTransaction {
   type: TxType;
@@ -20,6 +43,22 @@ export interface ParsedTransaction {
   memo?: string;
   /** 고정지출과 이름이 일치하면 연결되는 id */
   fixedId?: string;
+
+  flow_type: FlowType;
+  account_code: AccountCode;
+  kosis_code: KosisCode;
+  payment_method: PaymentMethod;
+  owner_type: OwnerType;
+  tax_tag: TaxTag | null;
+  confidence: number;
+}
+
+/** flow_type을 기존 화면·잔고 계산이 쓰는 TxType으로 옮긴다. */
+export function txTypeOfFlow(flow: FlowType): TxType {
+  if (flow === 'INCOME') return 'income';
+  if (flow === 'INVEST') return 'invest';
+  if (flow === 'TRANSFER') return 'transfer';
+  return 'expense';
 }
 
 export interface ParseDetail {
@@ -379,6 +418,7 @@ export function inferAccount(
   type: TxType,
   hits: AccountHit[],
   accounts: Account[],
+  paymentMethod?: PaymentMethod,
 ): { account: string; toAccount?: string } {
   const firstCredit = accounts.find((a) => a.kind === 'credit')?.name ?? '국민카드';
   const firstBank = accounts.find((a) => a.kind === 'bank')?.name ?? '국민은행';
@@ -395,7 +435,15 @@ export function inferAccount(
   }
 
   if (hits.length > 0) return { account: hits[0].name };
-  return { account: type === 'income' ? ensure(firstBank, accounts, firstBank) : ensure(firstCredit, accounts, firstCredit) };
+  if (paymentMethod === 'CASH_RECEIPT') return { account: ensure(firstCash, accounts, firstCash) };
+  if (paymentMethod === 'BANK_TRANSFER') return { account: ensure(firstBank, accounts, firstBank) };
+  if (paymentMethod === 'CREDIT_CARD' || paymentMethod === 'DEBIT_CARD' || paymentMethod === 'LOCAL_PAY') {
+    return { account: ensure(firstCredit, accounts, firstCredit) };
+  }
+  return {
+    account:
+      type === 'income' || type === 'invest' ? ensure(firstBank, accounts, firstBank) : ensure(firstCredit, accounts, firstCredit),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -507,7 +555,12 @@ export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: D
     const line = `${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 잔고는 그대로 ${wonShort(summary.totalBalance)}예요.`;
     return note ? `${line}\n${note}` : line;
   }
-  const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${parsed.category}로 기록했어요. 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+  if (parsed.type === 'invest') {
+    const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${ACCOUNT_CODE_META[parsed.account_code].label}로 기록했어요. 지출 합계에서는 빼 두었어요. 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+    return note ? `${line}\n${note}` : line;
+  }
+  const taxNote = parsed.tax_tag ? ` ${taxTagLabel(parsed.tax_tag)} 표시도 해 두었어요.` : '';
+  const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${ACCOUNT_CODE_META[parsed.account_code].label}로 기록했어요.${taxNote} 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
   return note ? `${line}\n${note}` : line;
 }
 
@@ -543,7 +596,12 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
   working = convertSinoWords(working);
 
   const amountMatch = extractAmount(working);
-  const { type, explicit } = detectType(text);
+  const classification = classifyText(text, {
+    hasDate: !!dateMatch,
+    hasExplicitAmount: !!amountMatch,
+    hasWon: amountMatch?.hasWon,
+  });
+  const type = txTypeOfFlow(classification.flow_type);
   const hits = findAccountMentions(working, ctx.state.accounts);
   const categoryInfo = inferCategory(working);
 
@@ -551,29 +609,31 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     return {
       tx: null,
       reply: '금액을 못 찾았어요. "치과에서 21,700원 썼어"처럼 금액을 붙여 주세요.',
-      detail: [{ label: '분류', value: TYPE_LABEL[type] }],
+      detail: [{ label: '분류', value: `${FLOW_LABEL[classification.flow_type]} · ${ACCOUNT_CODE_META[classification.account_code].label}` }],
       confidence: 0.2,
       missing: ['amount'],
       engine,
     };
   }
 
-  const { account, toAccount } = inferAccount(type, hits, ctx.state.accounts);
+  const { account, toAccount } = inferAccount(type, hits, ctx.state.accounts, classification.payment_method);
   const merchant = extractMerchant(
     working,
-    amountMatch ? [{ start: amountMatch.start, end: amountMatch.end }] : [],
+    [{ start: amountMatch.start, end: amountMatch.end }],
     [...hits.map((h) => h.name), ...ACCOUNT_ALIASES.flatMap((a) => a.aliases)],
     categoryInfo.category,
   );
 
-  let category = categoryInfo.category;
-  if (category === '기타') {
-    category = type === 'income' ? '수입' : type === 'transfer' ? '이체' : '기타';
-  }
-
-  const resolvedMerchant = categoryInfo.merchant ?? merchant;
+  const category = classification.category;
+  const hinted = merchantHint(text, classification);
+  const resolvedMerchant = hinted ?? categoryInfo.merchant ?? merchant;
   const fixedMatch =
     type === 'expense' ? ctx.state.fixed.find((f) => f.name === resolvedMerchant) : undefined;
+
+  // 계좌 종류로 결제수단을 보완하고, 사업 경비면 세무 태그를 채운다.
+  const accountKind = ctx.state.accounts.find((a) => a.name === (fixedMatch ? fixedMatch.account : account))?.kind;
+  const payment_method = refinePayment(classification.payment_method, accountKind, classification.flow_type);
+  const tax_tag = refineTaxTag({ ...classification, payment_method });
 
   const parsed: ParsedTransaction = {
     type,
@@ -581,32 +641,69 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     merchant: resolvedMerchant,
     category: fixedMatch ? fixedMatch.category : category,
     account: fixedMatch ? fixedMatch.account : account,
-    toAccount,
+    toAccount: type === 'transfer' ? toAccount : undefined,
     date: dateMatch?.iso ?? toISODate(now),
     fixedId: fixedMatch?.id,
+    flow_type: classification.flow_type,
+    account_code: classification.account_code,
+    kosis_code: classification.kosis_code,
+    payment_method,
+    owner_type: classification.owner_type,
+    tax_tag,
+    confidence: classification.confidence,
   };
 
   const reply = buildReply(parsed, ctx.state, now);
-  const detail: ParseDetail[] = [
-    { label: '분류', value: `${TYPE_LABEL[type]} · ${parsed.category}` },
-    { label: '수단', value: parsed.type === 'transfer' ? `${parsed.account} → ${parsed.toAccount}` : parsed.account },
-    { label: '날짜', value: parsed.date.slice(5).replace('-', '/') },
-  ];
-
-  let confidence = 0.9;
-  if (!amountMatch.hasWon && !amountMatch.hasUnit) confidence -= 0.1;
-  if (!explicit) confidence -= 0.08;
-  if (parsed.merchant === parsed.category) confidence -= 0.08;
-  if (!dateMatch) confidence -= 0.02;
+  const detail = detailOf(parsed, parsed.date);
 
   return {
     tx: parsed,
     reply,
     detail,
-    confidence: Math.max(0.3, Math.min(0.99, confidence)),
+    confidence: classification.confidence,
     missing: [],
     engine,
   };
+}
+
+/** 복합 문장에서 상점명 대신 문맥이 분명한 이름을 쓴다. */
+function merchantHint(text: string, c: { account_code: AccountCode; tax_tag: TaxTag | null }): string | null {
+  if (c.account_code === 'EXP_TAX_GIFT_INT' && c.tax_tag === 'TAX_GIFT_FAMILY') {
+    if (/(엄마|어머니)/.test(text)) return '엄마 용돈';
+    if (/(아빠|아버지)/.test(text)) return '아빠 용돈';
+    if (/(부모님|부모)/.test(text)) return '부모님 용돈';
+    return '가족 용돈';
+  }
+  if (c.account_code === 'INC_DIVIDEND_INT') {
+    if (/(ETF|etf|펀드)/.test(text)) return 'ETF 배당';
+    if (/(배당|분배금)/.test(text)) return '배당금';
+    if (/이자/.test(text)) return '이자';
+  }
+  if (c.account_code === 'INC_WORK_BIZ' && /(급여|월급|봉급)/.test(text)) return '월급';
+  if (c.account_code === 'INV_SAVING' && /적금/.test(text)) return '적금 납입';
+  if (c.account_code === 'INV_STOCK_ETF' && /(ETF|etf)/.test(text)) return 'ETF 매수';
+  return null;
+}
+
+/** 분류 태그를 화면 칩으로 보여 준다. */
+export function detailOf(parsed: ParsedTransaction, date: string): ParseDetail[] {
+  const accountLabel = ACCOUNT_CODE_META[parsed.account_code]?.label ?? parsed.account_code;
+  const detail: ParseDetail[] = [
+    { label: '분류', value: `${FLOW_LABEL[parsed.flow_type]} · ${accountLabel}` },
+    { label: '통계', value: `${parsed.kosis_code} ${KOSIS_LABEL[parsed.kosis_code]}` },
+  ];
+  if (parsed.tax_tag) detail.push({ label: '세무', value: taxTagLabel(parsed.tax_tag) });
+  detail.push(
+    {
+      label: '수단',
+      value:
+        parsed.type === 'transfer' && parsed.toAccount
+          ? `${parsed.account} → ${parsed.toAccount}`
+          : `${parsed.account} · ${PAYMENT_LABEL[parsed.payment_method]}`,
+    },
+    { label: '날짜', value: date.slice(5).replace('-', '/') },
+  );
+  return detail;
 }
 
 export const localParser: AiParser = {
@@ -724,13 +821,7 @@ function lineAmountWindows(line: string): AmountWindow[] {
   return windows;
 }
 
-function detailOf(parsed: ParsedTransaction, date: string): ParseDetail[] {
-  return [
-    { label: '분류', value: `${TYPE_LABEL[parsed.type]} · ${parsed.category}` },
-    { label: '수단', value: parsed.type === 'transfer' ? `${parsed.account} → ${parsed.toAccount}` : parsed.account },
-    { label: '날짜', value: date.slice(5).replace('-', '/') },
-  ];
-}
+
 
 /** 여러 건을 한 번에 기록했을 때의 요약 피드백 */
 function buildManyReply(items: ParsedTransaction[], state: LedgerState, now: Date): string {
@@ -742,9 +833,10 @@ function buildManyReply(items: ParsedTransaction[], state: LedgerState, now: Dat
   }));
   const summary = computeSummary({ ...state, transactions: [...state.transactions, ...preview] }, now);
   const lines = items.map((item) => {
-    const label = item.type === 'income' ? '수입' : item.type === 'transfer' ? '이체' : item.category;
+    const label = ACCOUNT_CODE_META[item.account_code]?.label ?? item.category;
     const named = item.merchant && item.merchant !== label;
-    return `· ${named ? item.merchant : label} ${wonKo(item.amount)}${named ? ` · ${label}` : ''}`;
+    const tax = item.tax_tag ? ` · ${taxTagLabel(item.tax_tag)}` : '';
+    return `· ${named ? item.merchant : label} ${wonKo(item.amount)} · ${label}${tax}`;
   });
   return [
     `${items.length}건을 한 번에 기록했어요.`,
@@ -814,74 +906,109 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
 /* Gemini 어댑터 (키가 있을 때만)                                        */
 /* ------------------------------------------------------------------ */
 
-const GEMINI_PROMPT = `너는 한국어 가계부 분류기다. 사용자의 한 줄을 아래 JSON으로만 답한다.
-{"type":"expense|income|transfer","amount":number,"merchant":string,"category":string,"account":string,"toAccount":string|null,"date":"YYYY-MM-DD"}
-- 금액은 원 단위 정수. '100만 원'=1000000, '3만5천원'=35000, '2.5만'=25000.
-- category: 식비, 카페, 교통, 의료, 주거, 통신, 구독, 쇼핑, 문화, 생활, 교육, 보험, 경조사, 급여, 부수입, 환불, 이자, 기타 중 하나.
-- 계좌/수단: 국민은행, 카카오뱅크, 현금, 국민카드, 신한카드 중 하나.
-- 설명 없이 JSON만 출력한다.`;
+interface LlmTransaction {
+  date?: string;
+  merchant_or_desc?: string;
+  merchant?: string;
+  amount?: number;
+  flow_type?: string;
+  account_code?: string;
+  kosis_code?: string;
+  payment_method?: string;
+  owner_type?: string;
+  tax_tag?: string | null;
+  confidence?: number;
+}
 
+function mapLlmTransaction(obj: LlmTransaction, fallback: ParsedTransaction): ParsedTransaction {
+  const account_code = isAccountCode(obj.account_code) ? obj.account_code : fallback.account_code;
+  const meta = ACCOUNT_CODE_META[account_code];
+  const flow_type: FlowType = ['INCOME', 'EXPENSE', 'INVEST', 'TRANSFER'].includes(obj.flow_type as string)
+    ? (obj.flow_type as FlowType)
+    : meta.flow;
+  const date = obj.date && /^\d{4}-\d{2}-\d{2}$/.test(obj.date) ? obj.date : fallback.date;
+  return {
+    type: txTypeOfFlow(flow_type),
+    amount: Math.round(Number(obj.amount ?? fallback.amount)),
+    merchant: String(obj.merchant_or_desc || obj.merchant || fallback.merchant),
+    category: meta.category,
+    account: fallback.account,
+    toAccount: fallback.toAccount,
+    date,
+    flow_type,
+    account_code,
+    kosis_code: isKosisCode(obj.kosis_code) ? obj.kosis_code : meta.kosis,
+    payment_method: isPaymentMethod(obj.payment_method) ? obj.payment_method : fallback.payment_method,
+    owner_type: obj.owner_type === 'BUSINESS' ? 'BUSINESS' : obj.owner_type === 'PERSONAL' ? 'PERSONAL' : fallback.owner_type,
+    tax_tag: isTaxTag(obj.tax_tag) ? obj.tax_tag : obj.tax_tag === null ? null : meta.tax ?? null,
+    confidence:
+      typeof obj.confidence === 'number' && obj.confidence >= 0 && obj.confidence <= 1
+        ? obj.confidence
+        : fallback.confidence,
+  };
+}
+
+/**
+ * Gemini 어댑터 (키가 있을 때만). 마스터가 준 DonTok 시스템 프롬프트를 그대로 쓰고,
+ * 실패하면 무료 규칙 파서로 조용히 폴백한다.
+ */
 export class GeminiParser implements AiParser {
   readonly name = 'gemini';
   constructor(private apiKey: string, private model = 'gemini-2.0-flash') {}
 
+  private async callGemini(text: string, baseDate: string): Promise<LlmTransaction[] | null> {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: buildDonTokSystemPrompt(baseDate) }] },
+          contents: [{ role: 'user', parts: [{ text: buildDonTokUserPrompt(text, baseDate) }] }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 800, responseMimeType: 'application/json' },
+        }),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const jsonText = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+    if (!jsonText) return null;
+    const obj = JSON.parse(jsonText) as { transactions?: LlmTransaction[] } & LlmTransaction;
+    const list = Array.isArray(obj.transactions) ? obj.transactions : obj.amount ? [obj] : [];
+    return list.filter((item) => item && typeof item.amount === 'number' && item.amount > 0);
+  }
+
   async parse(text: string, ctx: ParseContext): Promise<ParseResult> {
     const fallback = parseLedgerText(text, ctx);
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: `${GEMINI_PROMPT}\n오늘: ${toISODate(ctx.now)}\n계좌: ${ctx.state.accounts.map((a) => a.name).join(', ')}\n입력: ${text}`,
-                  },
-                ],
-              },
-            ],
-            generationConfig: { temperature: 0.1, maxOutputTokens: 200 },
-          }),
-        },
-      );
-      if (!res.ok) return { ...fallback, engine: 'local-ko-rules(gemini-fallback)' };
-      const data = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[];
-      };
-      const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      const jsonText = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
-      const obj = JSON.parse(jsonText) as Partial<ParsedTransaction> & { type?: string };
-      if (!obj.amount || !obj.type) return { ...fallback, engine: 'local-ko-rules(gemini-fallback)' };
-
-      const parsed: ParsedTransaction = {
-        type: (['expense', 'income', 'transfer'] as const).includes(obj.type as never)
-          ? (obj.type as TxType)
-          : fallback.tx?.type ?? 'expense',
-        amount: Math.round(Number(obj.amount)),
-        merchant: String(obj.merchant || fallback.tx?.merchant || '지출'),
-        category: String(obj.category || fallback.tx?.category || '기타'),
-        account: String(obj.account || fallback.tx?.account || '국민카드'),
-        toAccount: obj.toAccount ? String(obj.toAccount) : undefined,
-        date: obj.date && /^\d{4}-\d{2}-\d{2}$/.test(obj.date) ? obj.date : fallback.tx?.date ?? toISODate(ctx.now),
-      };
+      const list = await this.callGemini(text, toISODate(ctx.now));
+      if (!list || !list.length) return { ...fallback, engine: 'local-ko-rules(gemini-fallback)' };
+      const base = fallback.tx ?? parseLedgerText(text, ctx).tx;
+      if (!base) return { ...fallback, engine: 'local-ko-rules(gemini-fallback)' };
+      const parsed = mapLlmTransaction(list[0], base);
       return {
         tx: parsed,
         reply: buildReply(parsed, ctx.state, ctx.now),
-        detail: [
-          { label: '분류', value: `${TYPE_LABEL[parsed.type]} · ${parsed.category}` },
-          { label: '수단', value: parsed.type === 'transfer' ? `${parsed.account} → ${parsed.toAccount}` : parsed.account },
-          { label: '날짜', value: parsed.date.slice(5).replace('-', '/') },
-        ],
-        confidence: 0.97,
+        detail: detailOf(parsed, parsed.date),
+        confidence: parsed.confidence,
         missing: [],
         engine: 'gemini',
       };
     } catch {
       return { ...fallback, engine: 'local-ko-rules(gemini-fallback)' };
+    }
+  }
+
+  /** 한 문장에 여러 건이 들어온 경우 — transactions 배열을 그대로 쓴다. */
+  async parseMany(text: string, ctx: ParseContext): Promise<ParsedTransaction[]> {
+    const fallback = parseLedgerTextMany(text, ctx).items;
+    try {
+      const list = await this.callGemini(text, toISODate(ctx.now));
+      if (!list || !list.length) return fallback;
+      return list.map((obj, index) => mapLlmTransaction(obj, fallback[index] ?? fallback[0] ?? parseLedgerText(text, ctx).tx!));
+    } catch {
+      return fallback;
     }
   }
 }

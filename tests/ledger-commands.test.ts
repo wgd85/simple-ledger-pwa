@@ -8,6 +8,23 @@ import { QueuedStorageAdapter, type StorageAdapter } from '../lib/storage-adapte
 const NOW = new Date(2026, 11, 5, 10, 30, 0); // 2026-12-05 (토)
 
 let seq = 0;
+
+function classificationOf(type: Tx['type']): Pick<
+  Tx,
+  'flow_type' | 'account_code' | 'kosis_code' | 'payment_method' | 'owner_type' | 'tax_tag' | 'confidence'
+> {
+  if (type === 'income') {
+    return { flow_type: 'INCOME', account_code: 'INC_OTHER', kosis_code: 'INC_NON_CURRENT', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+  }
+  if (type === 'transfer') {
+    return { flow_type: 'TRANSFER', account_code: 'TRF_INTERNAL', kosis_code: 'NON_CONSUMPTION', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+  }
+  if (type === 'invest') {
+    return { flow_type: 'INVEST', account_code: 'INV_SAVING', kosis_code: 'NON_CONSUMPTION', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+  }
+  return { flow_type: 'EXPENSE', account_code: 'EXP_LIVING_SHOP', kosis_code: 'C12', payment_method: 'CREDIT_CARD', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+}
+
 function tx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx {
   seq += 1;
   return {
@@ -17,6 +34,7 @@ function tx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx {
     account: '국민카드',
     source: 'text',
     createdAt: `2026-12-05T10:00:0${seq % 10}.000Z`,
+    ...classificationOf(partial.type ?? 'expense'),
     ...partial,
   };
 }
@@ -41,10 +59,10 @@ describe('복합 문장 다중 기록', () => {
     expect(result.action).toBe('record');
     expect(result.items.map((item) => item.amount)).toEqual([9000, 32000, 1000000]);
     expect(result.items.map((item) => item.type)).toEqual(['expense', 'expense', 'income']);
-    expect(result.items[1]).toMatchObject({ merchant: '마트', category: '생활' });
+    expect(result.items[1]).toMatchObject({ merchant: '마트', category: '식비' });
     expect(result.items[2]).toMatchObject({ merchant: '월급', category: '급여' });
     expect(result.reply).toContain('3건');
-    expect(result.reply).toContain('마트 32,000원 · 생활');
+    expect(result.reply).toContain('마트 32,000원 · 식비(장보기)');
     expect(result.reply).toContain('이번 달 지출');
   });
 

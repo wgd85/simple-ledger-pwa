@@ -3,7 +3,17 @@
  * LocalStorage(기본) / Supabase / Firebase 어댑터는 모두 이 형식을 그대로 주고받는다.
  */
 
-export type TxType = 'expense' | 'income' | 'transfer';
+import type {
+  AccountCode,
+  FlowType,
+  KosisCode,
+  OwnerType,
+  PaymentMethod,
+  TaxTag,
+} from './taxonomy';
+import { ACCOUNT_CODE_META } from './taxonomy';
+
+export type TxType = 'expense' | 'income' | 'transfer' | 'invest';
 export type AccountKind = 'bank' | 'cash' | 'credit';
 
 export interface Account {
@@ -32,6 +42,16 @@ export interface Tx {
   fixedId?: string;
   source: 'sample' | 'text' | 'voice' | 'manual';
   createdAt: string;
+
+  /** 14개 가계부 계정·통계청·세무 분류 (2026-12-05 추가) */
+  flow_type: FlowType;
+  account_code: AccountCode;
+  kosis_code: KosisCode;
+  payment_method: PaymentMethod;
+  owner_type: OwnerType;
+  tax_tag: TaxTag | null;
+  /** 0~1. 0.75 미만이면 화면에서 가볍게 확인 배지를 띄운다. */
+  confidence: number;
 }
 
 export interface FixedExpense {
@@ -65,7 +85,7 @@ export interface LedgerState {
   updatedAt: string;
 }
 
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
 
 export const DEFAULT_ACCOUNTS: Account[] = [
   { id: 'kb-bank', name: '국민은행', kind: 'bank', opening: 0 },
@@ -98,6 +118,58 @@ export function uid(prefix = 'tx'): string {
 
 export function accountByName(state: LedgerState, name: string): Account | undefined {
   return state.accounts.find((a) => a.name === name);
+}
+
+/** 기존(버전 1) 기록을 14계정 체계로 옮길 때 쓰는 기본 분류. */
+export function legacyClassification(tx: Pick<Tx, 'type' | 'category' | 'merchant' | 'toAccount'>): {
+  flow_type: FlowType;
+  account_code: AccountCode;
+  kosis_code: KosisCode;
+  payment_method: PaymentMethod;
+  owner_type: OwnerType;
+  tax_tag: TaxTag | null;
+  confidence: number;
+} {
+  const category = tx.category ?? '기타';
+  const merchant = tx.merchant ?? '';
+  const byCategory: Record<string, AccountCode> = {
+    급여: 'INC_WORK_BIZ',
+    부수입: 'INC_OTHER',
+    환불: 'INC_OTHER',
+    이자: 'INC_DIVIDEND_INT',
+    식비: 'EXP_DINING_CAFE',
+    카페: 'EXP_DINING_CAFE',
+    교통: 'EXP_TRANSPORT',
+    의료: 'EXP_HEALTH_INS',
+    보험: 'EXP_HEALTH_INS',
+    주거: 'EXP_HOUSING_COMM',
+    통신: 'EXP_HOUSING_COMM',
+    구독: 'EXP_CULTURE_EDU_TRIP',
+    쇼핑: 'EXP_LIVING_SHOP',
+    생활: 'EXP_LIVING_SHOP',
+    문화: 'EXP_CULTURE_EDU_TRIP',
+    교육: 'EXP_CULTURE_EDU_TRIP',
+    경조사: 'EXP_TAX_GIFT_INT',
+    이체: 'TRF_INTERNAL',
+  };
+  const resolve = (): AccountCode => {
+    if (tx.type === 'transfer') return 'TRF_INTERNAL';
+    if (tx.type === 'invest') return 'INV_SAVING';
+    if (tx.type === 'income') return byCategory[category] ?? 'INC_OTHER';
+    if (/마트|시장|이마트|홈플러스|마켓컬리|장보/.test(merchant)) return 'EXP_GROCERY';
+    return byCategory[category] ?? 'EXP_LIVING_SHOP';
+  };
+  const code = resolve();
+  const meta = ACCOUNT_CODE_META[code];
+  return {
+    flow_type: meta.flow,
+    account_code: code,
+    kosis_code: meta.kosis,
+    payment_method: meta.flow === 'INCOME' || meta.flow === 'INVEST' || meta.flow === 'TRANSFER' ? 'BANK_TRANSFER' : 'UNKNOWN',
+    owner_type: 'PERSONAL',
+    tax_tag: meta.tax ?? null,
+    confidence: 0.8,
+  };
 }
 
 export function createEmptyState(now = new Date(), opening = 0): LedgerState {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { SpeakerIcon } from './icons';
+import { CONFIRM_THRESHOLD } from '../../lib/dontok-prompt';
 
 export interface ChatMessage {
   id: string;
@@ -8,6 +9,8 @@ export interface ChatMessage {
   question?: string;
   chips?: string[];
   detail?: { label: string; value: string }[];
+  /** 기록된 분류의 최소 확신도 — 0.75 미만이면 확인 배지 */
+  confidence?: number;
   ts: number;
 }
 
@@ -57,6 +60,11 @@ export function ChatPanel({ messages, thinking, onChip, onSpeak }: Props) {
                     <em>{d.label}</em> {d.value}
                   </span>
                 ))}
+                {typeof m.confidence === 'number' && m.confidence < CONFIRM_THRESHOLD && (
+                  <span className="conf-badge" title={`분류 확신도 ${Math.round(m.confidence * 100)}%`}>
+                    분류 확인
+                  </span>
+                )}
               </div>
             )}
           </div>

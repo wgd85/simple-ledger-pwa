@@ -1,6 +1,42 @@
 import type { LedgerState, Tx } from './model';
 import { DEFAULT_ACCOUNTS, DEFAULT_FIXED, DEFAULT_SETTINGS, STATE_VERSION } from './model';
 import { addDays, startOfDay, toISODate } from './date-utils';
+import { ACCOUNT_CODE_META, classifyText, type FlowType } from './taxonomy';
+
+type SeedTx = Omit<Tx, 'id' | 'createdAt' | 'source' | 'flow_type' | 'account_code' | 'kosis_code' | 'payment_method' | 'owner_type' | 'tax_tag' | 'confidence'>;
+
+/** 샘플 기록에도 14계정·통계청·세무 분류를 채운다. */
+function classifySeed(tx: SeedTx): Pick<Tx, 'flow_type' | 'account_code' | 'kosis_code' | 'payment_method' | 'owner_type' | 'tax_tag' | 'confidence'> {
+  const flow: FlowType =
+    tx.type === 'income' ? 'INCOME' : tx.type === 'transfer' ? 'TRANSFER' : tx.type === 'invest' ? 'INVEST' : 'EXPENSE';
+  const classified = classifyText(`${tx.merchant} ${tx.category}`, { hasDate: true, hasExplicitAmount: true, hasWon: true });
+  const code = ACCOUNT_CODE_META[classified.account_code].flow === flow ? classified.account_code : null;
+  const fallback = (
+    flow === 'INCOME'
+      ? 'INC_OTHER'
+      : flow === 'TRANSFER'
+        ? 'TRF_INTERNAL'
+        : flow === 'INVEST'
+          ? 'INV_SAVING'
+          : 'EXP_LIVING_SHOP'
+  ) as Tx['account_code'];
+  const account_code = code ?? fallback;
+  const meta = ACCOUNT_CODE_META[account_code];
+  const payment_method: Tx['payment_method'] = tx.account.includes('카드')
+    ? 'CREDIT_CARD'
+    : tx.account === '현금'
+      ? 'CASH_RECEIPT'
+      : 'BANK_TRANSFER';
+  return {
+    flow_type: flow,
+    account_code,
+    kosis_code: meta.kosis,
+    payment_method,
+    owner_type: 'PERSONAL',
+    tax_tag: code ? classified.tax_tag : meta.tax ?? null,
+    confidence: code ? Math.max(0.78, classified.confidence) : 0.72,
+  };
+}
 
 /** 결정적 난수 — 새로고침해도 같은 샘플이 나온다. */
 function mulberry32(seed: number): () => number {
@@ -55,7 +91,7 @@ export function createSeedState(now = new Date()): LedgerState {
 
   const txs: Tx[] = [];
   let seq = 0;
-  const push = (t: Omit<Tx, 'id' | 'createdAt' | 'source'> & { source?: Tx['source'] }) => {
+  const push = (t: SeedTx & { source?: Tx['source'] }) => {
     seq += 1;
     const hh = String(7 + (seq % 13)).padStart(2, '0');
     const mm = String((seq * 7) % 60).padStart(2, '0');
@@ -64,6 +100,7 @@ export function createSeedState(now = new Date()): LedgerState {
       source: 'sample',
       createdAt: new Date(`${t.date}T${hh}:${mm}:00`).toISOString(),
       ...t,
+      ...classifySeed(t),
     });
   };
 

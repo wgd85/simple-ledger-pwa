@@ -50,8 +50,14 @@ export function buildSheetXml(rows: ExportRow[]): string {
         textCell(`C${r}`, row.merchant),
         textCell(`D${r}`, row.category),
         textCell(`E${r}`, row.account),
-        `<c r="F${r}" s="2"><v>${row.type === '이체' ? row.amount : row.amount}</v></c>`,
+        `<c r="F${r}" s="2"><v>${row.amount}</v></c>`,
         textCell(`G${r}`, row.memo),
+        textCell(`H${r}`, row.flow_type),
+        textCell(`I${r}`, row.account_code),
+        textCell(`J${r}`, row.kosis_code),
+        textCell(`K${r}`, row.payment_method),
+        textCell(`L${r}`, row.owner_type),
+        textCell(`M${r}`, row.tax_tag),
         `</row>`,
       ].join('');
     })
@@ -62,7 +68,7 @@ export function buildSheetXml(rows: ExportRow[]): string {
     ? `<row r="${totalRow}">${textCell(`A${totalRow}`, '합계', 1)}<c r="F${totalRow}" s="2"><f>SUM(F2:F${lastDataRow})</f><v>${sum}</v></c></row>`
     : '';
 
-  const dimension = `A1:G${rows.length ? totalRow : 1}`;
+  const dimension = `A1:M${rows.length ? totalRow : 1}`;
 
   return `${XML_HEAD}
 <worksheet xmlns="${NS_MAIN}">
@@ -77,9 +83,15 @@ export function buildSheetXml(rows: ExportRow[]): string {
     <col min="5" max="5" width="20" customWidth="1"/>
     <col min="6" max="6" width="14" customWidth="1"/>
     <col min="7" max="7" width="26" customWidth="1"/>
+    <col min="8" max="8" width="14" customWidth="1"/>
+    <col min="9" max="9" width="24" customWidth="1"/>
+    <col min="10" max="10" width="24" customWidth="1"/>
+    <col min="11" max="11" width="24" customWidth="1"/>
+    <col min="12" max="12" width="16" customWidth="1"/>
+    <col min="13" max="13" width="28" customWidth="1"/>
   </cols>
   <sheetData><row r="1">${header}</row>${body}${footer}</sheetData>
-  <autoFilter ref="A1:G${lastDataRow}"/>
+  <autoFilter ref="A1:M${lastDataRow}"/>
 </worksheet>`;
 }
 

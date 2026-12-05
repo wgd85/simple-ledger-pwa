@@ -1678,3 +1678,451 @@ td.transfer {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ---------- 14계정·세무 분류 v3 ---------- */
+
+.badge.invest,
+.tx-mark.invest {
+  background: rgba(103, 156, 255, 0.14);
+  color: #8fb6ff;
+}
+.tx-amount.invest,
+td.invest {
+  color: #8fb6ff;
+  font-weight: 600;
+}
+
+.conf-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 196, 107, 0.45);
+  background: rgba(255, 196, 107, 0.12);
+  color: var(--amber);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.cell-code {
+  display: block;
+  font-size: 9.5px;
+  color: var(--dim);
+  letter-spacing: 0;
+}
+
+/* 뷰 2 — 스크롤 영역 */
+.sheet {
+  overflow: hidden;
+}
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+.sheet-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.sheet-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+.table-wrap {
+  overflow: visible;
+  min-height: 0;
+}
+
+/* 이메일 백업 패널 */
+.auth-panel {
+  margin: 14px 22px 2px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(124, 245, 180, 0.18);
+  background:
+    radial-gradient(420px 180px at 100% -40%, rgba(124, 245, 180, 0.1), transparent 70%),
+    rgba(255, 255, 255, 0.028);
+}
+
+.auth-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.auth-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.auth-title b {
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+}
+.auth-title span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.auth-chip {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.auth-chip.on {
+  border-color: rgba(124, 245, 180, 0.4);
+  background: rgba(124, 245, 180, 0.14);
+  color: var(--mint);
+}
+.auth-chip.local {
+  color: var(--dim);
+}
+
+.auth-local-note {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px dashed var(--line-strong);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+.auth-local-note b {
+  color: var(--text);
+}
+
+.auth-form {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.auth-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.035);
+  justify-self: start;
+}
+.auth-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.auth-tabs button.active {
+  background: rgba(124, 245, 180, 0.15);
+  color: #d9ffe9;
+  font-weight: 700;
+}
+
+.auth-field {
+  display: grid;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.auth-field input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 13px;
+}
+.auth-field input:focus {
+  outline: none;
+  border-color: rgba(124, 245, 180, 0.45);
+  box-shadow: 0 0 0 3px rgba(124, 245, 180, 0.1);
+}
+
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.auth-actions .ghost-btn {
+  height: 36px;
+  font-size: 11.5px;
+  padding: 0 12px;
+}
+.auth-actions .primary {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.auth-signed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+.auth-signed p {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+}
+.auth-signed b {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.auth-signed span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.auth-message {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--mint);
+  word-break: keep-all;
+}
+.auth-message.warn {
+  color: var(--amber);
+}
+
+.auth-foot {
+  margin: 10px 0 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--dim);
+  word-break: keep-all;
+}
+.link-inline {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* 광고 슬롯 */
+.ad-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.022);
+  flex-shrink: 0;
+}
+.ad-slot.band {
+  height: 42px;
+  margin: 0 0 9px;
+}
+.ad-slot.box {
+  height: 62px;
+  margin: 4px 0 18px;
+}
+.ad-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 34px 0 12px;
+  min-width: 0;
+}
+.ad-sponsor {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  color: var(--dim);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.ad-copy {
+  font-size: 10.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ad-close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ad-close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+.ad-slot.live {
+  background: transparent;
+}
+.ad-wrap {
+  padding: 0 22px;
+}
+
+/* 약관 모달 */
+.legal-overlay {
+  z-index: 70;
+  background: rgba(4, 6, 8, 0.82);
+}
+.legal-sheet {
+  max-width: 760px;
+}
+.legal-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 12px 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+.legal-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 8px 12px 10px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.legal-tabs button.active {
+  color: var(--mint);
+  border-bottom-color: var(--mint);
+  font-weight: 700;
+}
+.legal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px 22px;
+  overscroll-behavior: contain;
+}
+.legal-body section {
+  margin-bottom: 18px;
+}
+.legal-body h3 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.legal-body p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.legal-foot {
+  border-top: 1px solid var(--line);
+}
+.legal-foot > span {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+/* 하단 버튼 그룹 */
+.foot-actions,
+.foot-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.foot-actions .ghost-btn,
+.foot-danger .ghost-btn {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 11.5px;
+}
+
+/* 입력 바 위 광고 띠만큼 하단 여백 확보 */
+.app {
+  padding-bottom: calc(262px + var(--safe-bottom));
+}
+
+@media (max-width: 560px) {
+  .app {
+    padding-bottom: calc(292px + var(--safe-bottom));
+  }
+  .auth-panel {
+    margin: 12px 16px 0;
+    padding: 12px 13px;
+  }
+  .ad-wrap {
+    padding: 0 16px;
+  }
+  .ad-slot.box {
+    margin-bottom: 14px;
+  }
+  .legal-tabs {
+    padding: 10px 16px 0;
+    overflow-x: auto;
+  }
+  .legal-body {
+    padding: 14px 16px 18px;
+  }
+  .foot-actions {
+    width: 100%;
+  }
+  .foot-actions .ghost-btn {
+    flex: 1;
+    justify-content: center;
+    padding: 0 8px;
+  }
+  .col-class,
+  .col-kosis,
+  .col-tax {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .backup-label-full {
+    display: none;
+  }
+  .backup-btn {
+    padding: 0 10px;
+  }
+}
+
+@media (min-width: 760px) and (max-height: 880px) {
+  .app {
+    padding-bottom: calc(220px + var(--safe-bottom));
+  }
+}

@@ -4,8 +4,16 @@
  * - 선택: Supabase REST (anon key만으로), Firebase (SDK 추가 후)
  * 모든 어댑터는 같은 LedgerState를 주고받는다.
  */
-import type { LedgerState } from './model';
-import { STATE_VERSION, createEmptyState } from './model';
+import type { LedgerState, Tx } from './model';
+import { STATE_VERSION, createEmptyState, legacyClassification } from './model';
+import {
+  ACCOUNT_CODE_META,
+  isAccountCode,
+  isKosisCode,
+  isPaymentMethod,
+  isTaxTag,
+  type FlowType,
+} from './taxonomy';
 
 export interface StorageAdapter {
   readonly name: string;
@@ -17,6 +25,54 @@ export interface StorageAdapter {
 export const STORAGE_KEY = 'simple-ledger-v1';
 const DEVICE_KEY = 'simple-ledger-device';
 
+/** 버전 1 기록에 없던 분류 필드를 채워 넣는다(무중단 마이그레이션). */
+export function normalizeTx(raw: unknown): Tx | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const tx = raw as Partial<Tx>;
+  if (typeof tx.amount !== 'number' || typeof tx.date !== 'string' || typeof tx.type !== 'string') return null;
+  const legacy = legacyClassification({
+    type: tx.type as Tx['type'],
+    category: tx.category ?? '기타',
+    merchant: tx.merchant ?? '',
+    toAccount: tx.toAccount,
+  });
+  const account_code = isAccountCode(tx.account_code) ? tx.account_code : legacy.account_code;
+  const meta = ACCOUNT_CODE_META[account_code];
+  const flow_type: FlowType = ['INCOME', 'EXPENSE', 'INVEST', 'TRANSFER'].includes(tx.flow_type as string)
+    ? (tx.flow_type as FlowType)
+    : meta.flow;
+  const typeByFlow: Record<FlowType, Tx['type']> = {
+    INCOME: 'income',
+    EXPENSE: 'expense',
+    INVEST: 'invest',
+    TRANSFER: 'transfer',
+  };
+  return {
+    id: typeof tx.id === 'string' ? tx.id : `tx-${Math.random().toString(36).slice(2, 10)}`,
+    type: typeByFlow[flow_type],
+    amount: tx.amount,
+    merchant: typeof tx.merchant === 'string' ? tx.merchant : '기록',
+    category: typeof tx.category === 'string' ? tx.category : meta.category,
+    account: typeof tx.account === 'string' ? tx.account : '',
+    toAccount: typeof tx.toAccount === 'string' ? tx.toAccount : undefined,
+    date: tx.date,
+    memo: typeof tx.memo === 'string' ? tx.memo : undefined,
+    fixedId: typeof tx.fixedId === 'string' ? tx.fixedId : undefined,
+    source: tx.source === 'sample' || tx.source === 'voice' || tx.source === 'manual' ? tx.source : 'text',
+    createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : `${tx.date}T00:00:00.000Z`,
+    flow_type,
+    account_code,
+    kosis_code: isKosisCode(tx.kosis_code) ? tx.kosis_code : meta.kosis,
+    payment_method: isPaymentMethod(tx.payment_method) ? tx.payment_method : legacy.payment_method,
+    owner_type: tx.owner_type === 'BUSINESS' || tx.owner_type === 'PERSONAL' ? tx.owner_type : 'PERSONAL',
+    tax_tag: isTaxTag(tx.tax_tag) ? tx.tax_tag : tx.tax_tag === null ? null : meta.tax ?? null,
+    confidence:
+      typeof tx.confidence === 'number' && tx.confidence >= 0 && tx.confidence <= 1
+        ? tx.confidence
+        : legacy.confidence,
+  };
+}
+
 export function normalizeState(raw: unknown, now = new Date()): LedgerState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<LedgerState>;
@@ -25,9 +81,9 @@ export function normalizeState(raw: unknown, now = new Date()): LedgerState | nu
   return {
     version: STATE_VERSION,
     accounts: obj.accounts.length ? obj.accounts : base.accounts,
-    transactions: obj.transactions.filter(
-      (t) => t && typeof t.amount === 'number' && typeof t.date === 'string' && typeof t.type === 'string',
-    ),
+    transactions: obj.transactions
+      .map((t) => normalizeTx(t))
+      .filter((t): t is Tx => t !== null),
     fixed: Array.isArray(obj.fixed) ? obj.fixed : base.fixed,
     settings: { ...base.settings, ...(obj.settings ?? {}) },
     createdAt: obj.createdAt ?? now.toISOString(),

@@ -4,7 +4,10 @@ import { HudView } from './components/HudView';
 import { ExportModal } from './components/ExportModal';
 import type { ChatMessage } from './components/ChatPanel';
 import { useSpeech } from './hooks/useSpeech';
+import { useEmailAuth } from './hooks/useEmailAuth';
+import type { CloudStatus } from './components/AuthPanel';
 import { createStorage } from '../lib/storage-adapter';
+import { createCloudSync } from '../lib/supabase-auth';
 import { createSeedState } from '../lib/seed';
 import { createEmptyState, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
@@ -27,6 +30,7 @@ function greeting(state: LedgerState): ChatMessage {
 export default function App() {
   const storage = useMemo(() => createStorage(), []);
   const speech = useSpeech();
+  const auth = useEmailAuth();
 
   const [state, setState] = useState<LedgerState | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -35,6 +39,8 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>('idle');
+  const [cloudMessage, setCloudMessage] = useState<string | null>(null);
 
   const stateRef = useRef<LedgerState | null>(null);
   const loadedRef = useRef(false);
@@ -64,6 +70,75 @@ export default function App() {
   useEffect(() => {
     if (state) void storage.save(state);
   }, [state, storage]);
+
+  // 로그인하면 클라우드와 한 번 맞춘다. 클라우드가 더 최신이면 불러오고, 아니면 이 기기를 백업한다.
+  useEffect(() => {
+    const cloud = createCloudSync(auth.session);
+    if (!cloud) {
+      setCloudStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setCloudStatus('syncing');
+    setCloudMessage(null);
+    void (async () => {
+      const remote = await cloud.pull();
+      if (cancelled) return;
+      const local = stateRef.current;
+      if (!local) return;
+      if (remote && remote.updatedAt > local.updatedAt) {
+        stateRef.current = remote;
+        setState(remote);
+        void storage.save(remote);
+        setCloudStatus('synced');
+        setCloudMessage('클라우드에 있던 최신 장부를 이 기기로 불러왔어요.');
+        return;
+      }
+      const result = await cloud.push(local);
+      if (cancelled) return;
+      setCloudStatus(result.ok ? 'synced' : 'error');
+      setCloudMessage(result.ok ? '이 기기 장부를 클라우드에 백업했어요.' : result.message ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.session, storage]);
+
+  // 기록이 바뀔 때마다 조용히 백업한다(로그인 상태에서만).
+  useEffect(() => {
+    if (!state || !auth.session) return;
+    const cloud = createCloudSync(auth.session);
+    if (!cloud) return;
+    const timer = setTimeout(() => {
+      void (async () => {
+        setCloudStatus('syncing');
+        const result = await cloud.push(state);
+        setCloudStatus(result.ok ? 'synced' : 'error');
+        setCloudMessage(result.ok ? null : result.message ?? null);
+      })();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [state, auth.session]);
+
+  const syncNow = useCallback(async () => {
+    const local = stateRef.current;
+    const cloud = createCloudSync(auth.session);
+    if (!local || !cloud) return;
+    setCloudStatus('syncing');
+    setCloudMessage(null);
+    const remote = await cloud.pull();
+    if (remote && remote.updatedAt > local.updatedAt) {
+      stateRef.current = remote;
+      setState(remote);
+      void storage.save(remote);
+      setCloudStatus('synced');
+      setCloudMessage('클라우드의 최신 장부를 불러왔어요.');
+      return;
+    }
+    const result = await cloud.push(local);
+    setCloudStatus(result.ok ? 'synced' : 'error');
+    setCloudMessage(result.ok ? '지금 이 기기 장부를 백업했어요.' : result.message ?? null);
+  }, [auth.session, storage]);
 
   // 오프라인 큐: 저장에 실패해도 화면 기록은 유지하고, 연결이 돌아오면 다시 저장한다.
   useEffect(
@@ -137,6 +212,11 @@ export default function App() {
         setState(next);
       }
 
+      const confidence =
+        result.action === 'record' && result.items.length
+          ? Math.min(...result.items.map((item) => item.confidence))
+          : undefined;
+
       setMessages((prev) => [
         ...prev.slice(-40),
         {
@@ -145,6 +225,7 @@ export default function App() {
           text: result.reply,
           detail: result.detail,
           chips: result.chips,
+          confidence,
           ts: Date.now(),
         },
       ]);
@@ -152,7 +233,6 @@ export default function App() {
 
       // 모바일에서 고정 입력 바가 답변을 가리면, 답변이 보이도록 조금 내린다.
       requestAnimationFrame(() => {
-        if (window.innerWidth > 560) return;
         const chat = document.querySelector('.chat');
         if (!chat) return;
         const composer = document.querySelector('.composer');
@@ -272,12 +352,17 @@ export default function App() {
         onToggleVoice={toggleVoice}
         onToggleHud={toggleHud}
         onOpenExport={() => setExportOpen(true)}
+        onOpenBackup={() => setExportOpen(true)}
       />
 
       <ExportModal
         open={exportOpen}
         now={now}
         transactions={state.transactions}
+        auth={auth}
+        cloudStatus={cloudStatus}
+        cloudMessage={cloudMessage}
+        onSyncNow={() => void syncNow()}
         onClose={() => setExportOpen(false)}
         onReset={reset}
       />

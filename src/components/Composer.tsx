@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MicIcon, SendIcon } from './icons';
+import { AdSlot } from './AdSlot';
 
 interface Props {
   value: string;
@@ -71,6 +72,8 @@ export function Composer({
             ))}
           </div>
         )}
+
+        <AdSlot variant="band" />
 
         <div className="input-row">
           <button

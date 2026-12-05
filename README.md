@@ -10,6 +10,10 @@
 - **2개 뷰**: ① 대시보드 + AI 대화창 ② 상세 내역 · 내보내기 모달
 - **여러 건 한 번에**: "점심 9,000원, 마트 32,000원 썼고 월급 100만 원 들어왔어"나 카드·은행 알림 여러 줄을 붙여넣으면 건별로 나눠 기록
 - **말로 고치기·묻기**: "방금 치과 21,700원이 아니라 27,100원이야" 수정, "마지막 내역 취소해 줘" 삭제, "이번 달 커피에 얼마 썼어?" 질의
+- **14개 계정·통계청·세무 분류**: 모든 기록에 `flow_type`·`account_code`·`kosis_code`·`payment_method`·`owner_type`·`tax_tag`·`confidence`를 저장. `INVEST`(저축·투자)와 `TRANSFER`(내부이체)는 지출 합계에서 제외
+- **이메일 백업·로그인**: 로컬 체험은 그대로, 뷰 2에서 Supabase 매직링크/비밀번호로 기기 간 백업(키가 없으면 로컬 모드 안내)
+- **광고 슬롯**: AdSense/AdFit 환경변수가 있으면 실제 광고, 없으면 입력창 위·상세 모달의 '스폰서' 안내
+- **약관**: 개인정보처리방침·이용약관·문의 안내 모달
 - **HUD 모드**: 헤더의 `HUD` 버튼으로 스마트 글래스용 고대비 화면(총 잔고·오늘 쓸 수 있는 돈·큰 마이크)으로 즉시 전환
 
 ![대시보드](docs/screenshots/dashboard-1280.png)
@@ -60,11 +64,40 @@
 
 ### 뷰 2 — 상세 내역 · 내보내기
 
+- 상단 **이메일 백업·로그인** — 로컬 모드 / 매직링크·6자리 코드 / 비밀번호, 로그인 뒤 자동 동기화
 - 기간 필터: 이번 달 / 지난 달 / 전체 / 직접 지정(날짜 입력)
 - 원클릭 **CSV(UTF-8 BOM)** · **Excel(.xlsx)** 다운로드 (서버·라이브러리 불필요)
+- 분류 컬럼: 분류(14계정) · 통계(통계청) · 세무 태그, 확신도 0.75 미만은 `확인` 배지
+- 하단 **개인정보처리방침 · 이용약관 · 문의** 링크
 - 상세 테이블(스크롤, 헤더 고정)과 초기화(샘플 복원 / 전체 비우기)
 
 ---
+
+## 14계정 · 통계청 · 세무 분류
+
+`lib/taxonomy.ts`가 단일 기준입니다. 화면 라벨·내보내기 컬럼·LLM 프롬프트가 모두 이 표를 따른다.
+
+| 흐름 | 계정 코드 |
+| --- | --- |
+| INCOME | `INC_WORK_BIZ` `INC_DIVIDEND_INT` `INC_OTHER` |
+| EXPENSE | `EXP_GROCERY` `EXP_DINING_CAFE` `EXP_HOUSING_COMM` `EXP_LIVING_SHOP` `EXP_TRANSPORT` `EXP_HEALTH_INS` `EXP_CULTURE_EDU_TRIP` `EXP_TAX_GIFT_INT` |
+| INVEST | `INV_SAVING` `INV_STOCK_ETF` |
+| TRANSFER | `TRF_INTERNAL` |
+
+`kosis_code`는 통계청 가계동향조사 12대 소비지출(`C01`~`C12`)과 비소비·소득 코드(`NC_TAX`, `NC_PENSION_INS`, `NC_INTEREST`, `NC_TRANSFER`, `INC_CURRENT`, `INC_NON_CURRENT`, `NON_CONSUMPTION`)로 매핑합니다.
+세무 태그는 전통시장·대중교통·의료비·보장성보험·교육비·도서공연·기부금·가족증여·연금저축·해외주식·사업경비 등 14종입니다.
+
+예시:
+
+```
+오늘 삼성시장에서 장보고 4만2천원 체크카드로 긁었고, 엄마 계좌로 용돈 20만원 이체했어. 그리고 어제 ETF 배당 8만5천원 들어왔어.
+→ 3건
+  ① EXP_GROCERY / C01 / DEBIT_CARD / TAX_DEDUCT_TRADITIONAL_MARKET
+  ② EXP_TAX_GIFT_INT / NC_TRANSFER / BANK_TRANSFER / TAX_GIFT_FAMILY
+  ③ INC_DIVIDEND_INT / INC_CURRENT / BANK_TRANSFER / TAX_DIVIDEND_INTEREST
+```
+
+기존 localStorage 기록은 불러올 때 `lib/storage-adapter.ts`의 `normalizeTx`가 분류 필드를 채워 무중단으로 옮깁니다(버전 2).
 
 ## AI 분류 (어댑터 구조)
 
@@ -80,7 +113,7 @@ interface AiParser {
 | 엔진 | 조건 | 동작 |
 | --- | --- | --- |
 | `local-ko-rules` (기본) | 항상 | 무료·무키·오프라인. 한국어 금액/날짜/수입·지출·이체/상점·카테고리·계좌를 규칙으로 파싱 |
-| `gemini` | `VITE_GEMINI_API_KEY` 설정 시 | Gemini가 JSON으로 분류, 실패하면 규칙 파서로 자동 폴백 |
+| `gemini` | `VITE_GEMINI_API_KEY` 설정 시 | 마스터가 준 **DonTok 시스템 프롬프트**(`lib/dontok-prompt.ts`, `기준일` 주입)로 JSON 분류, 실패하면 규칙 파서로 자동 폴백 |
 
 지원하는 금액 표기: `21,700원`, `100만 원`, `3만5천원`, `2.5만`, `1억 2천만원`, `만오천원`, `삼만원`, `15,000`
 
@@ -88,6 +121,18 @@ interface AiParser {
 
 여러 건·수정·삭제·질의는 `lib/ledger-commands.ts`가 규칙 기반으로 먼저 해석합니다.
 Gemini를 붙여도 이 명령 계층과 다중 파싱은 무료·오프라인 규칙으로 동작합니다.
+
+## 이메일 백업 · 동기화 (Supabase Auth)
+
+- `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`가 없으면 UI는 **로컬 모드** 안내만 하고 네트워크를 부르지 않습니다.
+- 설정하면 뷰 2 상단에서 매직링크·6자리 코드 또는 이메일/비밀번호로 로그인하고, `user_ledgers` 한 줄에 장부를 백업합니다.
+- 로그인 시 클라우드와 로컬 중 `updatedAt`이 더 최신인 쪽을 쓰고, 이후 기록은 1.2초 디바운스로 자동 백업합니다.
+- 준비: Supabase Auth > Email 켜기 → Redirect URL에 배포 도메인 추가 → `supabase/auth-schema.sql` 실행 → Vercel 환경변수 설정.
+
+## 광고 슬롯
+
+- `VITE_ADSENSE_CLIENT`(+ 선택 `VITE_ADSENSE_SLOT`) 또는 `VITE_ADFIT_UNIT` 중 하나만 설정합니다.
+- 없으면 입력창 위 얇은 띠와 상세 모달에 닫을 수 있는 '스폰서' 안내가 표시됩니다(가계부 영역을 가리지 않는 고정 높이).
 
 ## 데이터 저장 (어댑터 구조)
 
@@ -107,7 +152,7 @@ Gemini를 붙여도 이 명령 계층과 다중 파싱은 무료·오프라인 �
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # 단위 테스트 74개 (파서·다중 파싱·명령·계산·저장 큐·내보내기)
+npm test         # 단위 테스트 104개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
 npm run build    # 타입체크 + 프로덕션 빌드 (dist/)
 ```
 
@@ -138,13 +183,18 @@ lib/
   hud.ts              HUD 모드 표시값
   storage-adapter.ts  LocalStorage / Supabase / Firebase + 오프라인 저장 큐
   seed.ts             최근 45일 샘플 데이터(결정적 생성)
-  model.ts            데이터 모델·기본 계좌·고정지출
-  csv.ts, xlsx.ts     내보내기 (XLSX는 fflate로 직접 조립)
+  model.ts            데이터 모델·기본 계좌·고정지출·구버전 분류 마이그레이션
+  taxonomy.ts         14계정·통계청(kosis)·세무 태그 기준표와 규칙 분류기
+  dontok-prompt.ts    마스터가 준 DonTok 시스템 프롬프트 + 기준일 주입
+  supabase-auth.ts    이메일 매직링크/비밀번호 인증 + user_ledgers 동기화
+  ads.ts, legal.ts    광고 설정·약관/개인정보처리방침 문안
+  csv.ts, xlsx.ts     내보내기 (분류 6컬럼 포함, XLSX는 fflate로 직접 조립)
 src/
-  App.tsx, components/ (HudView 포함), hooks/useSpeech.ts, styles.css
+  App.tsx, components/ (HudView·AuthPanel·AdSlot·LegalModal 포함),
+  hooks/useSpeech.ts, hooks/useEmailAuth.ts, styles.css
 public/
   manifest.json, sw.js, icons/
-firebase/firestore.rules, supabase/schema.sql
+firebase/firestore.rules, supabase/schema.sql, supabase/auth-schema.sql
 ```
 
 ## 제약

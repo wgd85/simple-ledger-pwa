@@ -5,6 +5,23 @@ import { createEmptyState, type Tx } from '../lib/model';
 const NOW = new Date(2026, 11, 5, 10, 0, 0); // 2026-12-05
 
 let seq = 0;
+
+function classificationOf(type: Tx['type']): Pick<
+  Tx,
+  'flow_type' | 'account_code' | 'kosis_code' | 'payment_method' | 'owner_type' | 'tax_tag' | 'confidence'
+> {
+  if (type === 'income') {
+    return { flow_type: 'INCOME', account_code: 'INC_WORK_BIZ', kosis_code: 'INC_CURRENT', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: 'TAX_INCOME_WORK', confidence: 0.9 };
+  }
+  if (type === 'transfer') {
+    return { flow_type: 'TRANSFER', account_code: 'TRF_INTERNAL', kosis_code: 'NON_CONSUMPTION', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+  }
+  if (type === 'invest') {
+    return { flow_type: 'INVEST', account_code: 'INV_SAVING', kosis_code: 'NON_CONSUMPTION', payment_method: 'BANK_TRANSFER', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+  }
+  return { flow_type: 'EXPENSE', account_code: 'EXP_LIVING_SHOP', kosis_code: 'C12', payment_method: 'CREDIT_CARD', owner_type: 'PERSONAL', tax_tag: null, confidence: 0.9 };
+}
+
 function makeTx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx {
   seq += 1;
   return {
@@ -14,6 +31,7 @@ function makeTx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx
     account: '국민은행',
     source: 'manual',
     createdAt: `${partial.date}T09:00:00.000Z`,
+    ...classificationOf(partial.type ?? 'expense'),
     ...partial,
   };
 }
@@ -90,5 +108,34 @@ describe('기간 필터', () => {
   it('직접 지정 기간', () => {
     const custom = resolveRange('custom', NOW, { from: '2026-12-02', to: '2026-12-03' });
     expect(filterByRange(baseState().transactions, custom)).toHaveLength(1);
+  });
+});
+
+describe('저축·투자·이체는 지출 합계에서 뺀다', () => {
+  const state = baseState();
+  state.transactions.push(
+    makeTx({ type: 'invest', amount: 500000, account: '국민은행', date: '2026-12-03', category: '저축' }),
+    makeTx({ type: 'transfer', amount: 200000, account: '국민은행', toAccount: '카카오뱅크', date: '2026-12-04' }),
+    makeTx({ type: 'expense', amount: 200000, account: '국민은행', date: '2026-12-05', category: '경조사' }),
+  );
+  const summary = computeSummary(state, NOW);
+
+  it('INVEST·TRANSFER는 이번 달 지출에 들어가지 않는다', () => {
+    // 기존 지출 471,700 + 가족 용돈 성격 지출 200,000만 포함
+    expect(summary.monthExpense).toBe(671700);
+  });
+
+  it('저축은 잔고에서 빠지고, 내부 이체는 총 잔고를 바꾸지 않는다', () => {
+    // 기존 총 잔고 5,250,000 - 적금 500,000 - 용돈 200,000 (이체는 −/+ 상쇄)
+    expect(summary.totalBalance).toBe(4550000);
+  });
+
+  it('내보내기 요약은 지출·수입·이체·저축합계를 따로 센다', () => {
+    expect(summarize(state.transactions)).toMatchObject({
+      expense: 971700,
+      income: 3000000,
+      transfer: 400000,
+      invest: 500000,
+    });
   });
 });
