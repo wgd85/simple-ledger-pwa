@@ -466,7 +466,7 @@ export function extractMerchant(
     .split(/[\s,·•・/]+/)
     .map((t) => t.replace(/[.!?~]+$/g, '').replace(/^[[\](){}<>"'·•]+|[[\](){}<>"'·•]+$/g, '').trim())
     .filter(Boolean)
-    .filter((t) => !/^[0-9.,]+$/.test(t))
+    .filter((t) => !/^[0-9.,:]+$/.test(t))
     .filter((t) => !STOPWORDS.has(t))
     .filter((t) => !excludedSet.has(t))
     .filter((t) => !/(썼|샀|먹|마셨|결제|냈|보냈|이체|송금|들어왔|받았|나갔|지불|구입|구매|출금|질렀|했음|해써|씀|사서|사먹)/.test(t))
@@ -538,7 +538,8 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
   }
   working = working
     .replace(/(?:19|20)\d{2}\s*년/g, ' ')
-    .replace(/\d{1,2}\s*시(\s*\d{1,2}\s*분)?/g, ' ');
+    .replace(/\d{1,2}\s*시(\s*\d{1,2}\s*분)?/g, ' ')
+    .replace(/\d{1,2}\s*:\s*\d{2}/g, ' ');
   working = convertSinoWords(working);
 
   const amountMatch = extractAmount(working);

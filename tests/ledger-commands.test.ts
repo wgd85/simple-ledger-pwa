@@ -59,6 +59,7 @@ describe('복합 문장 다중 기록', () => {
     expect(result.action).toBe('record');
     expect(result.items).toHaveLength(3);
     expect(result.items.map((item) => item.amount)).toEqual([5600, 8000, 3200000]);
+    expect(result.items.map((item) => item.merchant)).toEqual(['스타벅스', '김밥천국', '월급']);
     expect(result.items.map((item) => item.account)).toEqual(['국민카드', '국민카드', '카카오뱅크']);
     expect(result.items.every((item) => item.date === '2026-12-05')).toBe(true);
     expect(result.items[2].type).toBe('income');
