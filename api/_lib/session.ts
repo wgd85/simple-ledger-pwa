@@ -1,5 +1,5 @@
 /** 세션 쿠키 한 곳에서 정의한다 — 발급·확인·삭제가 같은 속성을 쓴다. */
-import { SESSION_TTL_SECONDS, signSession, verifySessionToken, type SessionPayload } from './passwords';
+import { SESSION_TTL_SECONDS, signSession, verifySessionToken, type SessionPayload } from './passwords.js';
 
 export const SESSION_COOKIE = 'dontok_session';
 

@@ -2,7 +2,7 @@
  * `/api/auth` 의 본체. Vercel 어댑터(api/auth.ts)는 이 함수만 감싸므로
  * 같은 로직을 단위 테스트에서 가짜 저장소로 그대로 돌릴 수 있다.
  */
-import { fail, ok, serverError, type ApiResult } from './http';
+import { fail, ok, serverError, type ApiResult } from './http.js';
 import {
   hashPassword,
   isValidEmail,
@@ -11,9 +11,9 @@ import {
   passwordProblem,
   verifyPassword,
   type SessionPayload,
-} from './passwords';
-import { clearSessionCookie, issueSessionCookie, readSession } from './session';
-import { defaultStore, type Store, type StoredUser } from './store';
+} from './passwords.js';
+import { clearSessionCookie, issueSessionCookie, readSession } from './session.js';
+import { defaultStore, type Store, type StoredUser } from './store.js';
 
 export const DEFAULT_MASTER_EMAIL = 'meta@brgr.app';
 

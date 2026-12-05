@@ -2,9 +2,9 @@
  * `/api/ledger` 의 본체 — 로그인한 사용자의 장부 한 벌을 `__dontok_ledger_{id}__`
  * 특수 행에 읽고 쓴다. 세션 쿠키가 없으면 아무 데이터도 건드리지 않는다.
  */
-import { fail, ok, serverError, type ApiResult } from './http';
-import { readSession } from './session';
-import { defaultStore, type Store } from './store';
+import { fail, ok, serverError, type ApiResult } from './http.js';
+import { readSession } from './session.js';
+import { defaultStore, type Store } from './store.js';
 
 export const MAX_LEDGER_BYTES = 1_500_000;
 
