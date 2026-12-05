@@ -1,11 +1,20 @@
 # 💸 초심플 AI 가계부
 
+**라이브:** https://simple-ledger-pwa.vercel.app
+
 한 줄만 말하면 끝나는 가계부. 총 잔고·이번 달 지출·오늘 쓸 수 있는 돈, 세 가지만 한 화면에 보여줍니다.
 키도 서버도 없이 무료로 100% 동작하고, 나중에 Gemini / Supabase / Firebase 를 붙일 수 있는 어댑터를 갖췄습니다.
 
 - **PWA**: 홈 화면에 설치하면 앱처럼 실행 (오프라인 셸 캐시 포함)
 - **하이브리드 앱**: Capacitor 설정 포함 (`capacitor.config.ts`)
 - **2개 뷰**: ① 대시보드 + AI 대화창 ② 상세 내역 · 내보내기 모달
+
+![대시보드](docs/screenshots/dashboard-1280.png)
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-375.png" width="44%" alt="모바일 대시보드" />
+  <img src="docs/screenshots/export-1280.png" width="52%" alt="내보내기 모달" />
+</p>
 
 ---
 
