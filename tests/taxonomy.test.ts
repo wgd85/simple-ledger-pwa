@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLedgerText, parseLedgerTextMany } from '../lib/ai-parser';
+import { DONTOK_SYSTEM_PROMPT, parseLedgerText, parseLedgerTextMany, ruleParse } from '../lib/ai-parser';
 import { createEmptyState } from '../lib/model';
 import { ACCOUNT_CODES, TAX_TAGS, classifyText } from '../lib/taxonomy';
 import { buildDonTokSystemPrompt, buildDonTokUserPrompt, CONFIRM_THRESHOLD } from '../lib/dontok-prompt';
@@ -139,6 +139,13 @@ describe('돈톡 분류 체계', () => {
     });
   });
 
+  it('공적연금·건강보험료는 NC_PENSION_INS, 가정용품은 C05', () => {
+    const pension = parseLedgerText('국민연금 25만원 자동이체됐어', ctx);
+    expect(pension.tx).toMatchObject({ account_code: 'EXP_TAX_GIFT_INT', kosis_code: 'NC_PENSION_INS', type: 'expense' });
+    const goods = parseLedgerText('다이소에서 5,000원 샀어', ctx);
+    expect(goods.tx).toMatchObject({ account_code: 'EXP_LIVING_SHOP', kosis_code: 'C05' });
+  });
+
   it('세금은 NC_TAX, 사업 경비는 owner_type=BUSINESS', () => {
     const tax = parseLedgerText('부가세 12만원 냈어', ctx);
     expect(tax.tx).toMatchObject({ account_code: 'EXP_TAX_GIFT_INT', kosis_code: 'NC_TAX', tax_tag: null });
@@ -176,6 +183,11 @@ describe('DonTok 시스템 프롬프트', () => {
     expect(prompt).toContain('기준일: 2026-12-05');
     expect(buildDonTokUserPrompt('오늘 커피 4,500원', '2026-12-05')).toContain('기준일: 2026-12-05');
     expect(buildDonTokUserPrompt('오늘 커피 4,500원', '2026-12-05')).toContain('입력: 오늘 커피 4,500원');
+  });
+
+  it('ai-parser에서도 프롬프트와 규칙 파서를 꺼낼 수 있다', () => {
+    expect(DONTOK_SYSTEM_PROMPT).toContain('INC_WORK_BIZ');
+    expect(ruleParse('커피 4,500원', ctx).tx?.amount).toBe(4500);
   });
 
   it('14개 계정·통계청 코드·세무 태그가 원문 그대로 들어 있다', () => {

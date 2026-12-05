@@ -269,6 +269,8 @@ const RE = {
   transport: /(지하철|버스|택시|카카오T|카카오t|티머니|주유|기름|주차|하이패스|정비|KTX|기차|고속버스|교통|대중교통)/,
   transit: /(지하철|버스|티머니|대중교통|KTX|기차|고속버스)/,
   medical: /(병원|의원|치과|한의원|약국|접종|검진|진료|의료|수술|치료)/,
+  publicInsurance: /(국민연금|건강보험|고용보험|산재보험|장기요양|공적연금|연금보험료)/,
+  household: /(다이소|가전|가구|생필품|세제|휴지|주방|욕실|이불|커튼)/,
   insurance: /(보험|실손|종신|자동차보험|암보험|건강보험)/,
   culture: /(영화|CGV|cgv|메가박스|공연|전시|박물관|미술관|도서|책|교보문고|예스24|독서)/,
   education: /(학원|강의|인강|수강|교재|교육|과외|등록금|유치원|어린이집)/,
@@ -417,7 +419,7 @@ export function classifyText(text: string, opts: ClassifyOptions = {}): Classifi
 
   /* 5. 내부 이체·카드대금 — 월세·보험료 같은 '자동이체 고지서'는 지출로 남긴다 */
   const billPayment =
-    /(월세|관리비|전기요금|전기세|가스비|가스요금|수도요금|수도세|통신비|휴대폰\s*요금|인터넷\s*요금|보험료|학원비|등록금|대출이자|이자\s*납부)/.test(
+    /(월세|관리비|전기요금|전기세|가스비|가스요금|수도요금|수도세|통신비|휴대폰\s*요금|인터넷\s*요금|보험료|학원비|등록금|대출이자|이자\s*납부|국민연금|건강보험|고용보험|산재보험|장기요양)/.test(
       text,
     );
   if (RE.transfer.test(text) && !billPayment && !/(썼|샀|긁었|먹었)/.test(text)) {
@@ -447,6 +449,14 @@ export function classifyText(text: string, opts: ClassifyOptions = {}): Classifi
   }
   if (RE.dining.test(text)) {
     return build('EXP_DINING_CAFE', { kosis_code: 'C11', category: '식비' });
+  }
+  if (RE.publicInsurance.test(text) && !RE.insurance.test(text.replace(RE.publicInsurance, ''))) {
+    return build('EXP_TAX_GIFT_INT', {
+      kosis_code: 'NC_PENSION_INS',
+      payment_method: payment ?? 'BANK_TRANSFER',
+      tax_tag: null,
+      category: '보험',
+    });
   }
   if (RE.insurance.test(text)) {
     return build('EXP_HEALTH_INS', {
@@ -490,6 +500,9 @@ export function classifyText(text: string, opts: ClassifyOptions = {}): Classifi
   }
   if (RE.clothing.test(text)) {
     return build('EXP_LIVING_SHOP', { kosis_code: 'C03', category: '쇼핑' });
+  }
+  if (RE.household.test(text)) {
+    return build('EXP_LIVING_SHOP', { kosis_code: 'C05', category: '생활' });
   }
   if (RE.living.test(text)) {
     return build('EXP_LIVING_SHOP', { kosis_code: 'C12', category: '쇼핑' });

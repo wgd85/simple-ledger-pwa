@@ -19,8 +19,14 @@
 ![대시보드](docs/screenshots/dashboard-1280.png)
 
 <p align="center">
-  <img src="docs/screenshots/dashboard-375.png" width="44%" alt="모바일 대시보드" />
-  <img src="docs/screenshots/export-1280.png" width="52%" alt="내보내기 모달" />
+  <img src="docs/screenshots/dashboard-375.png" width="30%" alt="모바일 대시보드" />
+  <img src="docs/screenshots/multi-parse-375.png" width="30%" alt="모바일 복합 문장 3건 분류" />
+  <img src="docs/screenshots/export-375.png" width="30%" alt="모바일 이메일 백업·분류 태그·약관" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/multi-parse-1280.png" width="48%" alt="PC 복합 문장 3건 분류" />
+  <img src="docs/screenshots/export-1280.png" width="48%" alt="PC 상세·내보내기 모달" />
 </p>
 
 ---
@@ -152,7 +158,7 @@ Gemini를 붙여도 이 명령 계층과 다중 파싱은 무료·오프라인 �
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # 단위 테스트 104개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
+npm test         # 단위 테스트 106개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
 npm run build    # 타입체크 + 프로덕션 빌드 (dist/)
 ```
 

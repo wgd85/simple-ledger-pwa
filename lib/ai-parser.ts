@@ -1040,3 +1040,9 @@ export function parsedToTx(parsed: ParsedTransaction, now: Date, source: Tx['sou
 export function currentMonthKey(now: Date): string {
   return monthKey(now);
 }
+
+/* 마스터가 준 DonTok 시스템 프롬프트도 이 모듈에서 바로 꺼내 쓸 수 있게 재노출한다. */
+export { DONTOK_SYSTEM_PROMPT, buildDonTokSystemPrompt, buildDonTokUserPrompt } from './dontok-prompt';
+
+/** 무료 규칙 파서의 별칭 — 키 없는 환경의 기본 엔진. */
+export const ruleParse = parseLedgerText;
