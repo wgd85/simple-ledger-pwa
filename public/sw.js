@@ -1,4 +1,4 @@
-/* 초심플 AI 가계부 서비스 워커 — 앱 셸 캐시 + 오프라인 폴백 */
+/* 돈톡 서비스 워커 — 앱 셸 캐시 + 오프라인 폴백 */
 const CACHE = 'simple-ledger-v1';
 const PRECACHE = [
   '/',

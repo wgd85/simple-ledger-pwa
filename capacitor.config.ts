@@ -8,8 +8,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
  * 웹 빌드 산출물(dist)을 그대로 네이티브 셸에 넣는다.
  */
 const config: CapacitorConfig = {
-  appId: 'app.simpleledger',
-  appName: '초심플 가계부',
+  appId: 'app.dontok',
+  appName: '돈톡',
   webDir: 'dist',
   bundledWebRuntime: false,
   backgroundColor: '#0A0B0D',

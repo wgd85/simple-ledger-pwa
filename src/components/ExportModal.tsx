@@ -64,7 +64,7 @@ export function ExportModal({ open, now, transactions, onClose, onReset }: Props
   if (!open) return null;
 
   const exportRows = toExportRows(view.rows);
-  const baseName = `가계부_${view.resolved.from}_${view.resolved.to}`;
+  const baseName = `돈톡_${view.resolved.from}_${view.resolved.to}`;
 
   const handleCsv = () => {
     download(new Blob([toCsv(exportRows)], { type: 'text/csv;charset=utf-8' }), `${baseName}.csv`);

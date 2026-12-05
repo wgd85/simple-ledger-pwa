@@ -18,7 +18,7 @@ export function Header({ now, voiceOn, onToggleVoice, onOpenExport }: Props) {
           <span />
         </span>
         <div className="brand-text">
-          <b>초심플 가계부</b>
+          <b>돈톡</b>
           <span>{todayLabel(now)}</span>
         </div>
       </div>

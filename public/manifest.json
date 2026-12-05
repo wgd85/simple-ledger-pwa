@@ -1,7 +1,7 @@
 {
-  "name": "초심플 AI 가계부",
-  "short_name": "가계부",
-  "description": "한 줄만 말하면 끝나는 AI 가계부. 총 잔고·이번 달 지출·오늘 쓸 수 있는 돈을 한 화면에서.",
+  "name": "돈톡",
+  "short_name": "돈톡",
+  "description": "돈톡 — 한 줄만 말하면 끝나는 AI 가계부. 총 잔고·이번 달 지출·오늘 쓸 수 있는 돈을 한 화면에서.",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "/",

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "초심플 AI 가계부 — 한 줄 입력으로 끝나는 자산 관리 PWA",
+  "description": "돈톡 — 한 줄 입력으로 끝나는 AI 가계부 PWA",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
