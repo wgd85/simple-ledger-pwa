@@ -1,81 +1,148 @@
 import { useState } from 'react';
-import type { EmailAuthApi } from '../hooks/useEmailAuth';
+import type { AccountApi } from '../hooks/useAccount';
 
 export type CloudStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 interface Props {
-  auth: EmailAuthApi;
+  account: AccountApi;
   cloudStatus: CloudStatus;
   cloudMessage: string | null;
   onSyncNow: () => void;
   onOpenLegal: () => void;
 }
 
-/**
- * 뷰 2 상단 — 비로그인 체험은 그대로 두고, 원할 때만 이메일로 백업하는 영역.
- * Supabase 키가 없으면 로컬 모드 안내만 깔끔히 보여 준다.
- */
-export function AuthPanel({ auth, cloudStatus, cloudMessage, onSyncNow, onOpenLegal }: Props) {
-  const [mode, setMode] = useState<'magic' | 'password'>('magic');
-  const [email, setEmail] = useState('');
+/** 운영자(마스터) 초기 비밀번호 설정 폼 — 메인 화면 카드와 이 패널이 함께 쓴다. */
+export function SetupForm({ account }: { account: AccountApi }) {
   const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
-
-  const signedIn = Boolean(auth.session);
-
-  const sendMagic = async () => {
-    if (!email.trim()) return;
-    const ok = await auth.requestOtp(email.trim());
-    if (ok) setCodeSent(true);
-  };
-
-  const verify = async () => {
-    if (!email.trim() || !code.trim()) return;
-    await auth.verifyOtp(email.trim(), code.trim());
-  };
+  const [confirm, setConfirm] = useState('');
+  const ready = password.length >= 8 && password === confirm;
 
   return (
-    <section className="auth-panel" aria-label="이메일 백업과 로그인">
+    <form
+      className="setup-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!ready) return;
+        void account.setup(password, confirm).then((ok) => {
+          if (ok) {
+            setPassword('');
+            setConfirm('');
+          }
+        });
+      }}
+    >
+      <label className="auth-field">
+        <span>초기 비밀번호 (8자 이상)</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="8자 이상"
+        />
+      </label>
+      <label className="auth-field">
+        <span>비밀번호 확인</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(event) => setConfirm(event.target.value)}
+          placeholder="같은 비밀번호 한 번 더"
+        />
+      </label>
+      {confirm.length > 0 && password !== confirm && <p className="auth-message warn">두 비밀번호가 서로 달라요.</p>}
+      <div className="auth-actions">
+        <button type="submit" className="primary" disabled={!ready || account.pending}>
+          {account.pending ? '설정하는 중…' : '운영자 비밀번호 설정'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * 계정 패널 — 로그인·회원가입·비밀번호 변경·로그아웃.
+ * 로그인하지 않아도 장부는 이 기기에 저장되며, 로그인하면 서버에도 저장된다.
+ */
+export function AuthPanel({ account, cloudStatus, cloudMessage, onSyncNow, onOpenLegal }: Props) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [changing, setChanging] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newConfirm, setNewConfirm] = useState('');
+
+  const signedIn = Boolean(account.user);
+
+  const submitAuth = async () => {
+    if (mode === 'login') {
+      await account.login(email.trim(), password);
+    } else {
+      await account.register(email.trim(), password, confirm);
+    }
+    setPassword('');
+    setConfirm('');
+  };
+
+  const submitChange = async () => {
+    const ok = await account.changePassword(currentPassword, newPassword, newConfirm);
+    if (ok) {
+      setChanging(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setNewConfirm('');
+    }
+  };
+
+  const chip = signedIn ? '서버 저장 중' : account.setupRequired ? '초기 설정 필요' : '로그인 가능';
+
+  return (
+    <section className="auth-panel" aria-label="계정과 서버 저장">
       <div className="auth-head">
         <div className="auth-title">
-          <b>이메일 백업·로그인</b>
+          <b>계정 · 서버 저장</b>
           <span>
             {signedIn
-              ? '기기를 바꿔도 장부를 이어서 쓸 수 있어요'
-              : '로그인 없이 쓰던 기록은 그대로, 필요할 때만 백업해요'}
+              ? '기기를 바꿔도 같은 장부를 이어서 쓸 수 있어요'
+              : '로그인하지 않아도 이 기기에 저장되고, 로그인하면 서버에도 보관돼요'}
           </span>
         </div>
-        <span className={`auth-chip ${signedIn ? 'on' : auth.configured ? '' : 'local'}`}>
-          {signedIn ? '백업 연결됨' : auth.configured ? '로그인 가능' : '로컬 모드'}
-        </span>
+        <span className={`auth-chip ${signedIn ? 'on' : account.setupRequired ? '' : 'local'}`}>{chip}</span>
       </div>
 
-      {!auth.configured && (
-        <p className="auth-local-note">
-          지금은 <b>로컬 모드</b>예요. 기록은 이 기기 브라우저에만 저장되고 서버로 보내지 않아요. 이메일 백업을 쓰려면
-          운영자가 Supabase 주소와 공개 키를 설정하면 바로 켜져요.
-        </p>
+      {!signedIn && account.setupRequired && (
+        <div className="auth-setup">
+          <p className="auth-setup-title">
+            <b>운영자 초기 설정</b>
+            <span>meta@brgr.app 계정의 첫 비밀번호를 정하면 서비스가 열려요. 일반 사용자는 그 뒤에 가입할 수 있어요.</span>
+          </p>
+          <SetupForm account={account} />
+        </div>
       )}
 
-      {auth.configured && !signedIn && (
+      {!signedIn && (
         <div className="auth-form">
           <div className="auth-tabs" role="group" aria-label="로그인 방식">
             <button
               type="button"
-              className={mode === 'magic' ? 'active' : ''}
-              onClick={() => setMode('magic')}
-              aria-pressed={mode === 'magic'}
+              className={mode === 'login' ? 'active' : ''}
+              onClick={() => setMode('login')}
+              aria-pressed={mode === 'login'}
             >
-              매직링크·코드
+              로그인
             </button>
             <button
               type="button"
-              className={mode === 'password' ? 'active' : ''}
-              onClick={() => setMode('password')}
-              aria-pressed={mode === 'password'}
+              className={mode === 'register' ? 'active' : ''}
+              onClick={() => setMode('register')}
+              aria-pressed={mode === 'register'}
+              disabled={account.setupRequired}
+              title={account.setupRequired ? '운영자 초기 설정 뒤에 가입할 수 있어요' : undefined}
             >
-              비밀번호
+              회원가입
             </button>
           </div>
 
@@ -91,107 +158,128 @@ export function AuthPanel({ auth, cloudStatus, cloudMessage, onSyncNow, onOpenLe
             />
           </label>
 
-          {mode === 'password' && (
+          <label className="auth-field">
+            <span>비밀번호</span>
+            <input
+              type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="8자 이상"
+            />
+          </label>
+
+          {mode === 'register' && (
             <label className="auth-field">
-              <span>비밀번호</span>
+              <span>비밀번호 확인</span>
               <input
                 type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="8자 이상"
-              />
-            </label>
-          )}
-
-          {mode === 'magic' && codeSent && (
-            <label className="auth-field">
-              <span>메일로 받은 6자리 코드</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                placeholder="123456"
-                maxLength={10}
+                autoComplete="new-password"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                placeholder="같은 비밀번호 한 번 더"
               />
             </label>
           )}
 
           <div className="auth-actions">
-            {mode === 'magic' ? (
-              codeSent ? (
-                <>
-                  <button type="button" className="primary" onClick={verify} disabled={auth.pending}>
-                    코드 확인
-                  </button>
-                  <button type="button" className="ghost-btn" onClick={sendMagic} disabled={auth.pending}>
-                    메일 다시 보내기
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="primary" onClick={sendMagic} disabled={auth.pending || !email.trim()}>
-                  매직링크 보내기
-                </button>
-              )
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => auth.signIn(email.trim(), password)}
-                  disabled={auth.pending || !email.trim() || !password}
-                >
-                  로그인
-                </button>
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  onClick={() => auth.signUp(email.trim(), password)}
-                  disabled={auth.pending || !email.trim() || password.length < 6}
-                >
-                  처음이면 가입
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void submitAuth()}
+              disabled={
+                account.pending || !email.trim() || password.length < (mode === 'login' ? 1 : 8) || (mode === 'register' && confirm !== password)
+              }
+            >
+              {account.pending ? '처리 중…' : mode === 'login' ? '로그인' : '가입하고 시작'}
+            </button>
           </div>
+
+          {mode === 'register' && account.setupRequired && (
+            <p className="auth-message">운영자가 초기 비밀번호를 설정한 뒤에 가입할 수 있어요.</p>
+          )}
         </div>
       )}
 
       {signedIn && (
         <div className="auth-signed">
           <p>
-            <b>{auth.email ?? '이메일 사용자'}</b>
+            <b>{account.user?.email}</b>
             <span>
+              {account.user?.isMaster ? '운영자 계정 · ' : ''}
               {cloudStatus === 'syncing'
-                ? '클라우드와 맞추는 중…'
+                ? '서버와 맞추는 중…'
                 : cloudStatus === 'error'
-                  ? '동기화가 잠시 멈췄어요'
+                  ? '서버 저장이 잠시 멈췄어요 — 이 기기에는 그대로 저장돼요'
                   : cloudStatus === 'synced'
-                    ? '이 기기와 클라우드가 같아요'
-                    : '다음 기록부터 자동으로 백업해요'}
+                    ? '이 기기와 서버 장부가 같아요'
+                    : '다음 기록부터 서버에 자동 저장해요'}
             </span>
           </p>
           <div className="auth-actions">
-            <button type="button" className="ghost-btn" onClick={onSyncNow} disabled={auth.pending}>
+            <button type="button" className="ghost-btn" onClick={onSyncNow} disabled={account.pending || cloudStatus === 'syncing'}>
               지금 동기화
             </button>
-            <button type="button" className="ghost-btn" onClick={() => void auth.signOut()}>
+            <button type="button" className="ghost-btn" onClick={() => setChanging((value) => !value)}>
+              {changing ? '비밀번호 변경 닫기' : '비밀번호 변경'}
+            </button>
+            <button type="button" className="ghost-btn" onClick={() => void account.logout()}>
               로그아웃
             </button>
           </div>
+
+          {changing && (
+            <div className="auth-change">
+              <label className="auth-field">
+                <span>지금 비밀번호</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                />
+              </label>
+              <label className="auth-field">
+                <span>새 비밀번호 (8자 이상)</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+              </label>
+              <label className="auth-field">
+                <span>새 비밀번호 확인</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newConfirm}
+                  onChange={(event) => setNewConfirm(event.target.value)}
+                />
+              </label>
+              <div className="auth-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void submitChange()}
+                  disabled={account.pending || !currentPassword || newPassword.length < 8 || newPassword !== newConfirm}
+                >
+                  비밀번호 바꾸기
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {(auth.message || cloudMessage) && (
+      {(account.message || cloudMessage) && (
         <p className={`auth-message ${cloudStatus === 'error' ? 'warn' : ''}`} role="status">
-          {auth.message ?? cloudMessage}
+          {account.message ?? cloudMessage}
         </p>
       )}
 
       <p className="auth-foot">
-        이메일은 백업과 로그인에만 쓰고 광고·마케팅에 쓰지 않아요. 자세한 내용은{' '}
+        이메일은 로그인과 장부 저장에만 쓰고 광고·마케팅에 쓰지 않아요. 자세한 내용은{' '}
         <button type="button" className="link-inline" onClick={onOpenLegal}>
           개인정보처리방침
         </button>

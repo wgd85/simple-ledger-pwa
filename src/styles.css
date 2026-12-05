@@ -2133,3 +2133,297 @@ td.invest {
     display: none;
   }
 }
+
+/* ---------- 계정 버튼 · 초기 설정 · 장부 관리 (2026-12-06) ---------- */
+
+.topbar .account-btn {
+  gap: 6px;
+  max-width: 168px;
+}
+.account-btn.on {
+  border-color: rgba(124, 245, 180, 0.35);
+  color: var(--text);
+}
+.account-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 0 3px rgba(124, 245, 180, 0.16);
+}
+.account-label {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-card {
+  margin: 14px 22px 0;
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 196, 107, 0.42);
+  background:
+    radial-gradient(420px 200px at 0% -30%, rgba(255, 196, 107, 0.14), transparent 70%),
+    rgba(255, 255, 255, 0.03);
+}
+.setup-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.setup-card-copy b {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.setup-card-copy span {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.setup-card code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.setup-form {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+.setup-form .auth-actions {
+  margin-top: 2px;
+}
+
+.auth-setup {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 196, 107, 0.4);
+  background: rgba(255, 196, 107, 0.06);
+}
+.auth-setup-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+}
+.auth-setup-title b {
+  font-size: 12.5px;
+}
+.auth-setup-title span {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.auth-setup .setup-form {
+  margin-top: 10px;
+}
+
+.auth-change {
+  display: grid;
+  gap: 9px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.sample-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 22px 0;
+  padding: 12px 15px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.035);
+}
+.sample-banner div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sample-banner b {
+  font-size: 12.5px;
+}
+.sample-banner span {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.sample-banner .ghost-btn {
+  height: 34px;
+  flex-shrink: 0;
+}
+
+/* 장부 관리 — 계좌 초기 잔액 · 고정지출 */
+.manage {
+  display: grid;
+  gap: 12px;
+  margin: 16px 22px 0;
+}
+.manage-block {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.022);
+}
+.manage-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.manage-head b {
+  font-size: 13px;
+}
+.manage-head span {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.account-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.account-field > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.account-field i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.account-field input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.fixed-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.fixed-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.fixed-list .fixed-empty {
+  font-size: 11.5px;
+  color: var(--dim);
+  background: transparent;
+  padding: 4px 2px;
+}
+.fixed-name {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.fixed-meta {
+  flex: 1;
+  min-width: 120px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fixed-amount {
+  font-size: 12.5px;
+  color: var(--mint);
+}
+.fixed-list .ghost-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.fixed-add {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+  align-items: end;
+  margin-top: 12px;
+}
+.fixed-add label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fixed-add input,
+.fixed-add select {
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+}
+.fixed-add .primary {
+  height: 36px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .setup-card,
+  .sample-banner,
+  .manage {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  .setup-card {
+    padding: 14px;
+  }
+  .account-grid {
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  }
+  .account-btn {
+    max-width: 112px;
+  }
+  .account-label {
+    max-width: 62px;
+  }
+}
+
+@media (max-width: 520px) {
+  .account-label {
+    max-width: 58px;
+  }
+}

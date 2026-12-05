@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Tx } from '../../lib/model';
+import type { FixedExpense, LedgerState } from '../../lib/model';
 import { filterByRange, resolveRange, sortTransactions, summarize, type RangeKey } from '../../lib/finance';
 import { isoToShort, num, TYPE_LABEL } from '../../lib/format';
 import { toCsv, toExportRows } from '../../lib/csv';
@@ -7,8 +7,9 @@ import { buildXlsx } from '../../lib/xlsx';
 import { toISODate } from '../../lib/date-utils';
 import { ACCOUNT_CODE_META, KOSIS_LABEL, taxTagLabel } from '../../lib/taxonomy';
 import { CONFIRM_THRESHOLD } from '../../lib/dontok-prompt';
-import type { EmailAuthApi } from '../hooks/useEmailAuth';
+import type { AccountApi } from '../hooks/useAccount';
 import { AuthPanel, type CloudStatus } from './AuthPanel';
+import { ManagePanel } from './ManagePanel';
 import { AdSlot } from './AdSlot';
 import { LegalModal } from './LegalModal';
 import { CloseIcon, DownloadIcon } from './icons';
@@ -17,13 +18,17 @@ import type { LegalDoc } from '../../lib/legal';
 interface Props {
   open: boolean;
   now: Date;
-  transactions: Tx[];
-  auth: EmailAuthApi;
+  state: LedgerState;
+  account: AccountApi;
   cloudStatus: CloudStatus;
   cloudMessage: string | null;
   onSyncNow: () => void;
   onClose: () => void;
   onReset: (mode: 'seed' | 'empty') => void;
+  onClearSample: () => void;
+  onAccountOpening: (id: string, opening: number) => void;
+  onAddFixed: (draft: Omit<FixedExpense, 'id'>) => void;
+  onRemoveFixed: (id: string) => void;
 }
 
 const RANGES: { key: RangeKey; label: string }[] = [
@@ -47,13 +52,17 @@ function download(blob: Blob, filename: string) {
 export function ExportModal({
   open,
   now,
-  transactions,
-  auth,
+  state,
+  account,
   cloudStatus,
   cloudMessage,
   onSyncNow,
   onClose,
   onReset,
+  onClearSample,
+  onAccountOpening,
+  onAddFixed,
+  onRemoveFixed,
 }: Props) {
   const [range, setRange] = useState<RangeKey>('month');
   const [from, setFrom] = useState(() => toISODate(new Date(now.getFullYear(), now.getMonth(), 1)));
@@ -61,6 +70,7 @@ export function ExportModal({
   const [confirming, setConfirming] = useState(false);
   const [legal, setLegal] = useState<LegalDoc['id'] | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const transactions = state.transactions;
 
   useEffect(() => {
     if (!open) return;
@@ -113,8 +123,8 @@ export function ExportModal({
       >
         <header className="sheet-head">
           <div>
-            <h2 id="export-title">상세 내역 · 내보내기</h2>
-            <p>기간을 골라 CSV·XLSX로 저장하고, 원하면 이메일로 백업하세요.</p>
+            <h2 id="export-title">상세 내역 · 장부 관리</h2>
+            <p>기간별 기록을 CSV·XLSX로 저장하고, 계좌·고정지출·계정을 여기서 관리하세요.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
             <CloseIcon width={20} height={20} />
@@ -123,7 +133,7 @@ export function ExportModal({
 
         <div className="sheet-scroll">
           <AuthPanel
-            auth={auth}
+            account={account}
             cloudStatus={cloudStatus}
             cloudMessage={cloudMessage}
             onSyncNow={onSyncNow}
@@ -133,6 +143,14 @@ export function ExportModal({
           <div className="ad-wrap">
             <AdSlot variant="box" />
           </div>
+
+          <ManagePanel
+            accounts={state.accounts}
+            fixed={state.fixed}
+            onAccountOpening={onAccountOpening}
+            onAddFixed={onAddFixed}
+            onRemoveFixed={onRemoveFixed}
+          />
 
           <div className="sheet-controls">
             <div className="segmented" role="group" aria-label="기간 선택">
@@ -248,7 +266,6 @@ export function ExportModal({
               </table>
             )}
           </div>
-
         </div>
 
         <footer className="sheet-foot">
@@ -265,6 +282,9 @@ export function ExportModal({
           </div>
 
           <div className="foot-danger">
+            <button type="button" className="ghost-btn" onClick={onClearSample}>
+              샘플 데이터 비우기(내 장부 시작)
+            </button>
             <button
               type="button"
               className="ghost-btn"

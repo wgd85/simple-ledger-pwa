@@ -5,13 +5,29 @@ interface Props {
   now: Date;
   voiceOn: boolean;
   hudOn: boolean;
+  /** 로그인한 계정 이메일 */
+  userEmail: string | null;
+  /** 운영자 초기 비밀번호가 아직 없는 상태 */
+  setupRequired: boolean;
   onToggleVoice: () => void;
   onToggleHud: () => void;
+  onOpenAuth: () => void;
   onOpenExport: () => void;
-  onOpenBackup: () => void;
 }
 
-export function Header({ now, voiceOn, hudOn, onToggleVoice, onToggleHud, onOpenExport, onOpenBackup }: Props) {
+export function Header({
+  now,
+  voiceOn,
+  hudOn,
+  userEmail,
+  setupRequired,
+  onToggleVoice,
+  onToggleHud,
+  onOpenAuth,
+  onOpenExport,
+}: Props) {
+  const accountLabel = userEmail ? userEmail.split('@')[0] : setupRequired ? '초기 설정' : '로그인';
+
   return (
     <header className="topbar">
       <div className="brand">
@@ -47,11 +63,16 @@ export function Header({ now, voiceOn, hudOn, onToggleVoice, onToggleHud, onOpen
         </button>
         <button
           type="button"
-          className="ghost-btn backup-btn"
-          onClick={onOpenBackup}
-          title="이메일 백업·로그인"
+          className={`ghost-btn account-btn ${userEmail ? 'on' : ''}`}
+          onClick={onOpenAuth}
+          title={userEmail ? `${userEmail} 계정` : setupRequired ? '운영자 초기 비밀번호 설정' : '로그인·회원가입'}
         >
-          <span className="backup-label-full">이메일 </span>백업
+          {userEmail ? (
+            <span className="account-dot" aria-hidden="true" />
+          ) : (
+            <span aria-hidden="true">{setupRequired ? '🔧 ' : '🔑 '}</span>
+          )}
+          <span className="account-label">{accountLabel}</span>
         </button>
         <button type="button" className="ghost-btn" onClick={onOpenExport}>
           <span className="export-label-full">상세 · </span>내보내기

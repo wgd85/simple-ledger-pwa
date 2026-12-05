@@ -3,7 +3,7 @@
 **라이브:** https://dontok.vercel.app
 
 돈톡은 한 줄만 말하면 끝나는 AI 가계부입니다. 총 잔고·이번 달 지출·오늘 쓸 수 있는 돈, 세 가지만 한 화면에 보여줍니다.
-키도 서버도 없이 무료로 100% 동작하고, 나중에 Gemini / Supabase / Firebase 를 붙일 수 있는 어댑터를 갖췄습니다.
+계정 없이도 이 기기에 바로 저장되고, 로그인하면 시놀로지 Supabase에 장부가 보관됩니다. AI·광고·저장은 모두 무료 범위의 어댑터로 붙습니다.
 
 - **PWA**: 홈 화면에 설치하면 앱처럼 실행 (오프라인 셸 캐시 포함)
 - **하이브리드 앱**: Capacitor 설정 포함 (`capacitor.config.ts`)
@@ -11,8 +11,9 @@
 - **여러 건 한 번에**: "점심 9,000원, 마트 32,000원 썼고 월급 100만 원 들어왔어"나 카드·은행 알림 여러 줄을 붙여넣으면 건별로 나눠 기록
 - **말로 고치기·묻기**: "방금 치과 21,700원이 아니라 27,100원이야" 수정, "마지막 내역 취소해 줘" 삭제, "이번 달 커피에 얼마 썼어?" 질의
 - **14개 계정·통계청·세무 분류**: 모든 기록에 `flow_type`·`account_code`·`kosis_code`·`payment_method`·`owner_type`·`tax_tag`·`confidence`를 저장. `INVEST`(저축·투자)와 `TRANSFER`(내부이체)는 지출 합계에서 제외
-- **이메일 백업·로그인**: 로컬 체험은 그대로, 뷰 2에서 Supabase 매직링크/비밀번호로 기기 간 백업(키가 없으면 로컬 모드 안내)
-- **광고 슬롯**: AdSense/AdFit 환경변수가 있으면 실제 광고, 없으면 입력창 위·상세 모달의 '스폰서' 안내
+- **계정 · 서버 저장**: 이메일/비밀번호로 가입·로그인(서버 세션 쿠키)하면 장부가 서버에 자동 저장. 로그인 전 기록도 그대로 살아 있음
+- **운영자 초기 설정**: `meta@brgr.app`의 첫 비밀번호를 앱 첫 화면에서 직접 설정(설정 전에는 일반 가입 잠금)
+- **광고 슬롯**: AdSense/AdFit 실제 단위가 설정된 경우에만 표시 — 없으면 빈 자리도 남기지 않음
 - **약관**: 개인정보처리방침·이용약관·문의 안내 모달
 - **HUD 모드**: 헤더의 `HUD` 버튼으로 스마트 글래스용 고대비 화면(총 잔고·오늘 쓸 수 있는 돈·큰 마이크)으로 즉시 전환
 
@@ -70,7 +71,8 @@
 
 ### 뷰 2 — 상세 내역 · 내보내기
 
-- 상단 **이메일 백업·로그인** — 로컬 모드 / 매직링크·6자리 코드 / 비밀번호, 로그인 뒤 자동 동기화
+- 상단 **계정 · 서버 저장** — 로그인 / 회원가입 / 비밀번호 변경 / 로그아웃, 로그인 뒤 자동 저장
+- **장부 관리** — 계좌 초기 잔액 수정, 고정지출 추가·삭제
 - 기간 필터: 이번 달 / 지난 달 / 전체 / 직접 지정(날짜 입력)
 - 원클릭 **CSV(UTF-8 BOM)** · **Excel(.xlsx)** 다운로드 (서버·라이브러리 불필요)
 - 분류 컬럼: 분류(14계정) · 통계(통계청) · 세무 태그, 확신도 0.75 미만은 `확인` 배지
@@ -128,17 +130,30 @@ interface AiParser {
 여러 건·수정·삭제·질의는 `lib/ledger-commands.ts`가 규칙 기반으로 먼저 해석합니다.
 Gemini를 붙여도 이 명령 계층과 다중 파싱은 무료·오프라인 규칙으로 동작합니다.
 
-## 이메일 백업 · 동기화 (Supabase Auth)
+## 계정 · 서버 저장 (돈톡 API)
 
-- `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`가 없으면 UI는 **로컬 모드** 안내만 하고 네트워크를 부르지 않습니다.
-- 설정하면 뷰 2 상단에서 매직링크·6자리 코드 또는 이메일/비밀번호로 로그인하고, `user_ledgers` 한 줄에 장부를 백업합니다.
-- 로그인 시 클라우드와 로컬 중 `updatedAt`이 더 최신인 쪽을 쓰고, 이후 기록은 1.2초 디바운스로 자동 백업합니다.
-- 준비: Supabase Auth > Email 켜기 → Redirect URL에 배포 도메인 추가 → `supabase/auth-schema.sql` 실행 → Vercel 환경변수 설정.
+Vercel 서버리스 함수 두 개가 계정과 장부를 맡습니다.
+
+- `GET/POST /api/auth` — 세션 확인, 운영자 초기 설정(`setup`), `login`, `register`, `change_password`, `logout`. `meta@brgr.app`의 비밀번호가 없으면 응답의 `setupRequired: true`.
+- `GET/PUT /api/ledger` — 로그인 사용자의 장부 JSON 한 벌 읽기/저장(1.5MB 한도).
+
+구현 원칙
+
+- 비밀번호는 `crypto.scryptSync` + 랜덤 salt 해시로만 저장하고, 응답·로그에 원문을 남기지 않습니다.
+- 세션은 HMAC-SHA256 서명 토큰을 `HttpOnly; Secure; SameSite=Lax; Path=/` 쿠키(30일)로 씁니다. 브라우저 저장소에 토큰을 두지 않습니다.
+- 저장소는 시놀로지 Supabase `vroker_status`의 특수 행 두 종류뿐입니다 — `__dontok_users__`, `__dontok_ledger_{userId}__`. vroker 허브의 다른 행·테이블은 읽지도 쓰지도 않습니다.
+- 운영자 설정 전에는 일반 회원가입을 403으로 막습니다.
+- 로그인하면 서버 장부를 먼저 읽고, 없으면 45일 샘플 대신 **빈 실사용 장부**로 시작합니다(로그인 전 직접 입력한 비샘플 기록은 보존). 이후 기록은 1.2초 디바운스로 자동 저장합니다.
+- 서버에 닿지 않아도 이 기기 저장은 계속되고, 연결이 돌아오면 다시 맞춥니다.
+
+Vercel 환경변수(Production·Preview): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DONTOK_AUTH_SECRET`(임의의 긴 문자열), 선택 `DONTOK_MASTER_EMAIL`(기본 `meta@brgr.app`).
+
+> `lib/supabase-auth.ts`의 GoTrue 매직링크 어댑터는 초기 실험용으로 남겨 둔 레거시입니다. 현재 화면은 위 `/api/auth` 경로만 씁니다.
 
 ## 광고 슬롯
 
 - `VITE_ADSENSE_CLIENT`(+ 선택 `VITE_ADSENSE_SLOT`) 또는 `VITE_ADFIT_UNIT` 중 하나만 설정합니다.
-- 없으면 입력창 위 얇은 띠와 상세 모달에 닫을 수 있는 '스폰서' 안내가 표시됩니다(가계부 영역을 가리지 않는 고정 높이).
+- 둘 다 없으면 광고 영역을 아예 렌더링하지 않습니다(가짜 '스폰서' 박스 없음).
 
 ## 데이터 저장 (어댑터 구조)
 
@@ -158,7 +173,7 @@ Gemini를 붙여도 이 명령 계층과 다중 파싱은 무료·오프라인 �
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # 단위 테스트 106개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
+npm test         # 단위 테스트 117개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
 npm run build    # 타입체크 + 프로덕션 빌드 (dist/)
 ```
 
@@ -192,12 +207,17 @@ lib/
   model.ts            데이터 모델·기본 계좌·고정지출·구버전 분류 마이그레이션
   taxonomy.ts         14계정·통계청(kosis)·세무 태그 기준표와 규칙 분류기
   dontok-prompt.ts    마스터가 준 DonTok 시스템 프롬프트 + 기준일 주입
-  supabase-auth.ts    이메일 매직링크/비밀번호 인증 + user_ledgers 동기화
+  account-api.ts      /api/auth · /api/ledger 클라이언트 (세션은 서버 쿠키)
+  supabase-auth.ts    (레거시) GoTrue 매직링크/비밀번호 어댑터 — 화면에서 쓰지 않음
   ads.ts, legal.ts    광고 설정·약관/개인정보처리방침 문안
+api/
+  auth.ts             /api/auth 진입점 (Vercel 함수)
+  ledger.ts           /api/ledger 진입점 (Vercel 함수)
+  _lib/               scrypt·HMAC 세션·Supabase 특수 행 저장·핸들러 본체 (테스트 대상)
   csv.ts, xlsx.ts     내보내기 (분류 6컬럼 포함, XLSX는 fflate로 직접 조립)
 src/
-  App.tsx, components/ (HudView·AuthPanel·AdSlot·LegalModal 포함),
-  hooks/useSpeech.ts, hooks/useEmailAuth.ts, styles.css
+  App.tsx, components/ (HudView·AuthPanel·SetupCard·ManagePanel·AdSlot·LegalModal 포함),
+  hooks/useSpeech.ts, hooks/useAccount.ts, styles.css
 public/
   manifest.json, sw.js, icons/
 firebase/firestore.rules, supabase/schema.sql, supabase/auth-schema.sql

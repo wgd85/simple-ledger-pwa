@@ -12,8 +12,8 @@ interface Props {
 const HIDDEN_KEY = 'dontok-ad-hidden-v1';
 
 /**
- * 광고 슬롯 — VITE_ADSENSE_CLIENT / VITE_ADFIT_UNIT 가 있으면 실제 광고를,
- * 없으면 가계부 영역을 가리지 않는 고정 높이의 '스폰서' 안내를 보여 준다.
+ * 광고 슬롯 — VITE_ADSENSE_CLIENT / VITE_ADFIT_UNIT 가 실제로 설정된 경우에만 그린다.
+ * 설정이 없으면 빈 자리나 '스폰서' 안내 박스를 남기지 않고 아무 것도 렌더링하지 않는다.
  */
 export function AdSlot({ variant = 'band', closable = true }: Props) {
   const config = adConfig();
@@ -59,6 +59,8 @@ export function AdSlot({ variant = 'band', closable = true }: Props) {
     }
   }, [config.provider, config.adsenseClient, config.adfitUnit]);
 
+  // 실제 광고 단위가 없으면 자리도 차지하지 않는다.
+  if (!hasRealAd(config)) return null;
   if (closed) return null;
 
   const dismiss = () => {
@@ -71,11 +73,7 @@ export function AdSlot({ variant = 'band', closable = true }: Props) {
   };
 
   return (
-    <aside
-      className={`ad-slot ${variant} ${hasRealAd(config) ? 'live' : 'placeholder'}`}
-      aria-label="광고"
-      data-provider={config.provider}
-    >
+    <aside className={`ad-slot ${variant} live`} aria-label="광고" data-provider={config.provider}>
       {config.provider === 'adsense' ? (
         <ins
           className="adsbygoogle"
@@ -85,7 +83,7 @@ export function AdSlot({ variant = 'band', closable = true }: Props) {
           data-ad-format="auto"
           data-full-width-responsive="true"
         />
-      ) : config.provider === 'adfit' ? (
+      ) : (
         <ins
           className="kakao_ad_area"
           style={{ display: 'none' }}
@@ -93,11 +91,6 @@ export function AdSlot({ variant = 'band', closable = true }: Props) {
           data-ad-width="320"
           data-ad-height="50"
         />
-      ) : (
-        <div className="ad-placeholder">
-          <span className="ad-sponsor">스폰서</span>
-          <span className="ad-copy">이 자리는 돈톡을 무료로 유지하는 광고·후원 자리예요</span>
-        </div>
       )}
 
       {closable && (

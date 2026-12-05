@@ -1,0 +1,57 @@
+/**
+ * `/api/ledger` 의 본체 — 로그인한 사용자의 장부 한 벌을 `__dontok_ledger_{id}__`
+ * 특수 행에 읽고 쓴다. 세션 쿠키가 없으면 아무 데이터도 건드리지 않는다.
+ */
+import { fail, ok, serverError, type ApiResult } from './http';
+import { readSession } from './session';
+import { defaultStore, type Store } from './store';
+
+export const MAX_LEDGER_BYTES = 1_500_000;
+
+export type LedgerDeps = { store: Store; secret: string };
+
+export type LedgerInput = { method: string; body: unknown; cookie: string };
+
+type LedgerLike = { transactions: unknown[]; accounts: unknown[]; updatedAt?: string };
+
+function asLedger(value: unknown): LedgerLike | null {
+  if (!value || typeof value !== 'object') return null;
+  const ledger = value as Record<string, unknown>;
+  if (!Array.isArray(ledger.transactions) || !Array.isArray(ledger.accounts)) return null;
+  return ledger as unknown as LedgerLike;
+}
+
+export async function handleLedger(input: { method: string; body: Record<string, unknown>; cookie: string }, deps: LedgerDeps): Promise<ApiResult> {
+  const session = deps.secret ? readSession(input.cookie, deps.secret) : null;
+  if (!session) return fail(401, 'login_required', '로그인하면 장부가 서버에 저장돼요.');
+
+  try {
+    if (input.method === 'GET') {
+      const record = await deps.store.readLedger(session.sub);
+      return ok({ ledger: record?.ledger ?? null, updatedAt: record?.updatedAt ?? null });
+    }
+
+    if (input.method === 'PUT') {
+      const ledger = asLedger(input.body?.ledger);
+      if (!ledger) return fail(400, 'invalid_ledger', '장부 형식을 읽지 못했어요.');
+      const serialized = JSON.stringify(ledger);
+      if (serialized.length > MAX_LEDGER_BYTES) {
+        return fail(413, 'ledger_too_large', '장부가 너무 커서 저장하지 못했어요. 내보내기로 백업한 뒤 정리해 주세요.');
+      }
+      const updatedAt = new Date().toISOString();
+      await deps.store.writeLedger(session.sub, ledger, updatedAt);
+      return ok({ updatedAt });
+    }
+
+    return fail(405, 'method_not_allowed', '지원하지 않는 방식이에요.');
+  } catch (error) {
+    return serverError('ledger', error);
+  }
+}
+
+export function ledgerDeps(overrides: Partial<LedgerDeps> = {}): LedgerDeps {
+  return {
+    store: overrides.store ?? defaultStore,
+    secret: overrides.secret ?? (process.env.DONTOK_AUTH_SECRET ?? '').trim(),
+  };
+}

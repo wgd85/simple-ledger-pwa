@@ -4,12 +4,12 @@ import { HudView } from './components/HudView';
 import { ExportModal } from './components/ExportModal';
 import type { ChatMessage } from './components/ChatPanel';
 import { useSpeech } from './hooks/useSpeech';
-import { useEmailAuth } from './hooks/useEmailAuth';
+import { useAccount } from './hooks/useAccount';
 import type { CloudStatus } from './components/AuthPanel';
-import { createStorage } from '../lib/storage-adapter';
-import { createCloudSync } from '../lib/supabase-auth';
+import { createStorage, normalizeState } from '../lib/storage-adapter';
+import { pullLedger, pushLedger } from '../lib/account-api';
 import { createSeedState } from '../lib/seed';
-import { createEmptyState, type LedgerState, type Tx } from '../lib/model';
+import { createEmptyState, uid, type FixedExpense, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
 import { parsedToTx } from '../lib/ai-parser';
 import { interpretLedgerInput } from '../lib/ledger-commands';
@@ -30,9 +30,10 @@ function greeting(state: LedgerState): ChatMessage {
 export default function App() {
   const storage = useMemo(() => createStorage(), []);
   const speech = useSpeech();
-  const auth = useEmailAuth();
+  const account = useAccount();
 
   const [state, setState] = useState<LedgerState | null>(null);
+  const [stateReady, setStateReady] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
   const [input, setInput] = useState('');
@@ -44,6 +45,7 @@ export default function App() {
 
   const stateRef = useRef<LedgerState | null>(null);
   const loadedRef = useRef(false);
+  const syncedForRef = useRef<string | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -54,6 +56,16 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  const adopt = useCallback(
+    (next: LedgerState) => {
+      stateRef.current = next;
+      setState(next);
+      void storage.save(next);
+      setMessages([greeting(next)]);
+    },
+    [storage],
+  );
+
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
@@ -62,6 +74,7 @@ export default function App() {
       const initial = loaded ?? createSeedState(new Date());
       stateRef.current = initial;
       setState(initial);
+      setStateReady(true);
       if (!loaded) void storage.save(initial);
       setMessages([greeting(initial)]);
     })();
@@ -71,74 +84,102 @@ export default function App() {
     if (state) void storage.save(state);
   }, [state, storage]);
 
-  // 로그인하면 클라우드와 한 번 맞춘다. 클라우드가 더 최신이면 불러오고, 아니면 이 기기를 백업한다.
+  // 로그인하면 서버 장부와 한 번 맞춘다.
+  // 서버에 장부가 없으면 45일치 샘플 대신 깨끗한 실사용 장부로 시작하고,
+  // 로그인 전에 직접 입력한 기록(샘플 아님)은 그대로 살린다.
   useEffect(() => {
-    const cloud = createCloudSync(auth.session);
-    if (!cloud) {
+    const userId = account.user?.id ?? null;
+    if (!userId) {
+      syncedForRef.current = null;
       setCloudStatus('idle');
+      setCloudMessage(null);
       return;
     }
+    if (!stateReady || syncedForRef.current === userId) return;
+    syncedForRef.current = userId;
+
     let cancelled = false;
     setCloudStatus('syncing');
     setCloudMessage(null);
     void (async () => {
-      const remote = await cloud.pull();
-      if (cancelled) return;
-      const local = stateRef.current;
-      if (!local) return;
-      if (remote && remote.updatedAt > local.updatedAt) {
-        stateRef.current = remote;
-        setState(remote);
-        void storage.save(remote);
+      try {
+        const remote = await pullLedger();
+        if (cancelled) return;
+        const local = stateRef.current;
+        const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
+        if (remoteState) {
+          adopt(remoteState);
+          setCloudStatus('synced');
+          setCloudMessage('서버에 저장돼 있던 장부를 이 기기로 불러왔어요.');
+          return;
+        }
+        if (!local) return;
+        const own = local.transactions.filter((tx) => tx.source !== 'sample');
+        const base = createEmptyState(new Date());
+        const next: LedgerState = own.length
+          ? { ...base, transactions: own, updatedAt: new Date().toISOString() }
+          : base;
+        adopt(next);
+        await pushLedger(next);
+        if (cancelled) return;
         setCloudStatus('synced');
-        setCloudMessage('클라우드에 있던 최신 장부를 이 기기로 불러왔어요.');
-        return;
+        setCloudMessage(
+          own.length
+            ? '서버에는 장부가 없어서 이 기기의 내 기록만 올려 새 장부를 시작했어요.'
+            : '빈 장부로 시작했어요. 이제 입력하는 기록이 서버에도 저장돼요.',
+        );
+      } catch {
+        if (cancelled) return;
+        setCloudStatus('error');
+        setCloudMessage('서버에 연결하지 못했어요. 이 기기에는 계속 저장되고 있어요.');
       }
-      const result = await cloud.push(local);
-      if (cancelled) return;
-      setCloudStatus(result.ok ? 'synced' : 'error');
-      setCloudMessage(result.ok ? '이 기기 장부를 클라우드에 백업했어요.' : result.message ?? null);
     })();
     return () => {
       cancelled = true;
     };
-  }, [auth.session, storage]);
+  }, [account.user?.id, stateReady, adopt]);
 
-  // 기록이 바뀔 때마다 조용히 백업한다(로그인 상태에서만).
+  // 기록이 바뀔 때마다 조용히 서버에 저장한다(로그인 상태에서만).
   useEffect(() => {
-    if (!state || !auth.session) return;
-    const cloud = createCloudSync(auth.session);
-    if (!cloud) return;
+    if (!state || !account.user) return;
     const timer = setTimeout(() => {
       void (async () => {
         setCloudStatus('syncing');
-        const result = await cloud.push(state);
-        setCloudStatus(result.ok ? 'synced' : 'error');
-        setCloudMessage(result.ok ? null : result.message ?? null);
+        try {
+          await pushLedger(state);
+          setCloudStatus('synced');
+          setCloudMessage(null);
+        } catch (error) {
+          setCloudStatus('error');
+          setCloudMessage(error instanceof Error ? error.message : '서버 저장이 잠시 멈췄어요.');
+        }
       })();
     }, 1200);
     return () => clearTimeout(timer);
-  }, [state, auth.session]);
+  }, [state, account.user]);
 
   const syncNow = useCallback(async () => {
     const local = stateRef.current;
-    const cloud = createCloudSync(auth.session);
-    if (!local || !cloud) return;
+    if (!local || !account.user) return;
     setCloudStatus('syncing');
     setCloudMessage(null);
-    const remote = await cloud.pull();
-    if (remote && remote.updatedAt > local.updatedAt) {
-      stateRef.current = remote;
-      setState(remote);
-      void storage.save(remote);
+    try {
+      const remote = await pullLedger();
+      const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
+      if (remoteState && remoteState.updatedAt > local.updatedAt) {
+        adopt(remoteState);
+        setCloudStatus('synced');
+        setCloudMessage('서버의 최신 장부를 불러왔어요.');
+        return;
+      }
+      await pushLedger(local);
       setCloudStatus('synced');
-      setCloudMessage('클라우드의 최신 장부를 불러왔어요.');
-      return;
+      setCloudMessage('지금 이 기기 장부를 서버에 저장했어요.');
+    } catch (error) {
+      setCloudStatus('error');
+      setCloudMessage(error instanceof Error ? error.message : '서버에 연결하지 못했어요.');
     }
-    const result = await cloud.push(local);
-    setCloudStatus(result.ok ? 'synced' : 'error');
-    setCloudMessage(result.ok ? '지금 이 기기 장부를 백업했어요.' : result.message ?? null);
-  }, [auth.session, storage]);
+  }, [account.user, adopt]);
 
   // 오프라인 큐: 저장에 실패해도 화면 기록은 유지하고, 연결이 돌아오면 다시 저장한다.
   useEffect(
@@ -276,18 +317,66 @@ export default function App() {
   const reset = useCallback(
     (mode: 'seed' | 'empty') => {
       const next = mode === 'seed' ? createSeedState(new Date()) : createEmptyState(new Date());
-      stateRef.current = next;
-      setState(next);
-      void storage.save(next);
-      setMessages([greeting(next)]);
+      adopt(next);
       setToast(mode === 'seed' ? '샘플 데이터로 되돌렸어요' : '장부를 비웠어요');
     },
-    [storage],
+    [adopt],
   );
+
+  /** 샘플 기록만 골라 지우고, 직접 입력한 기록은 남긴다. */
+  const clearSample = useCallback(() => {
+    const current = stateRef.current;
+    if (!current) return;
+    const own = current.transactions.filter((tx) => tx.source !== 'sample');
+    const next: LedgerState = { ...current, transactions: own, updatedAt: new Date().toISOString() };
+    adopt(next);
+    setToast(own.length ? '샘플을 지웠어요 · 내 기록은 그대로예요' : '샘플을 지우고 빈 장부로 시작해요');
+    setExportOpen(false);
+  }, [adopt]);
+
+  const updateAccountOpening = useCallback((id: string, opening: number) => {
+    const current = stateRef.current;
+    if (!current) return;
+    const next: LedgerState = {
+      ...current,
+      accounts: current.accounts.map((item) => (item.id === id ? { ...item, opening } : item)),
+      updatedAt: new Date().toISOString(),
+    };
+    stateRef.current = next;
+    setState(next);
+    setToast('계좌 초기 잔액을 저장했어요');
+  }, []);
+
+  const addFixed = useCallback((draft: Omit<FixedExpense, 'id'>) => {
+    const current = stateRef.current;
+    if (!current) return;
+    const next: LedgerState = {
+      ...current,
+      fixed: [...current.fixed, { ...draft, id: uid('fixed') }],
+      updatedAt: new Date().toISOString(),
+    };
+    stateRef.current = next;
+    setState(next);
+    setToast('고정지출을 추가했어요');
+  }, []);
+
+  const removeFixed = useCallback((id: string) => {
+    const current = stateRef.current;
+    if (!current) return;
+    const next: LedgerState = {
+      ...current,
+      fixed: current.fixed.filter((item) => item.id !== id),
+      updatedAt: new Date().toISOString(),
+    };
+    stateRef.current = next;
+    setState(next);
+    setToast('고정지출을 지웠어요');
+  }, []);
 
   const summary = useMemo(() => (state ? computeSummary(state, now) : null), [state, now]);
   const recent = useMemo(() => (state ? sortTransactions(state.transactions).slice(0, 3) : []), [state]);
   const showExamples = !messages.some((m) => m.role === 'user');
+  const onlySamples = Boolean(state && state.transactions.length > 0 && state.transactions.every((tx) => tx.source === 'sample'));
 
   if (!state || !summary) {
     return (
@@ -345,26 +434,33 @@ export default function App() {
         hudOn={state.settings.hudMode}
         speech={speech}
         showExamples={showExamples}
+        onlySamples={onlySamples}
+        account={account}
         onInput={setInput}
         onSubmit={submit}
         onChip={handleChip}
         onVoice={(text) => void submit(text, 'voice')}
         onToggleVoice={toggleVoice}
         onToggleHud={toggleHud}
+        onOpenAuth={() => setExportOpen(true)}
         onOpenExport={() => setExportOpen(true)}
-        onOpenBackup={() => setExportOpen(true)}
+        onClearSample={clearSample}
       />
 
       <ExportModal
         open={exportOpen}
         now={now}
-        transactions={state.transactions}
-        auth={auth}
+        state={state}
+        account={account}
         cloudStatus={cloudStatus}
         cloudMessage={cloudMessage}
         onSyncNow={() => void syncNow()}
         onClose={() => setExportOpen(false)}
         onReset={reset}
+        onClearSample={clearSample}
+        onAccountOpening={updateAccountOpening}
+        onAddFixed={addFixed}
+        onRemoveFixed={removeFixed}
       />
 
       {toastNode}
