@@ -988,6 +988,10 @@ tbody td {
   vertical-align: middle;
 }
 
+.cell-sub {
+  display: none;
+}
+
 td.merchant {
   font-weight: 600;
   max-width: 220px;
@@ -1016,6 +1020,7 @@ td.transfer {
 
 .badge {
   display: inline-block;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 10.5px;
@@ -1187,6 +1192,33 @@ td.transfer {
   }
   .messages {
     max-height: 300px;
+  }
+}
+
+@media (max-width: 560px) {
+  .col-category,
+  .col-account {
+    display: none;
+  }
+  .cell-sub {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--dim);
+    white-space: normal;
+  }
+  .table-wrap {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  thead th,
+  tbody td {
+    padding: 8px 5px;
+  }
+  td.merchant {
+    max-width: none;
+    white-space: normal;
   }
 }
 

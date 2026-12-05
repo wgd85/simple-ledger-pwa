@@ -157,8 +157,12 @@ export function ExportModal({ open, now, transactions, onClose, onReset }: Props
                   <th scope="col">날짜</th>
                   <th scope="col">구분</th>
                   <th scope="col">내용</th>
-                  <th scope="col">카테고리</th>
-                  <th scope="col">수단</th>
+                  <th scope="col" className="col-category">
+                    카테고리
+                  </th>
+                  <th scope="col" className="col-account">
+                    수단
+                  </th>
                   <th scope="col" className="num">
                     금액(원)
                   </th>
@@ -171,9 +175,14 @@ export function ExportModal({ open, now, transactions, onClose, onReset }: Props
                     <td>
                       <span className={`badge ${tx.type}`}>{TYPE_LABEL[tx.type]}</span>
                     </td>
-                    <td className="merchant">{tx.merchant}</td>
-                    <td className="muted">{tx.category}</td>
-                    <td className="muted">
+                    <td className="merchant">
+                      {tx.merchant}
+                      <span className="cell-sub">
+                        {tx.category} · {tx.type === 'transfer' && tx.toAccount ? `${tx.account} → ${tx.toAccount}` : tx.account}
+                      </span>
+                    </td>
+                    <td className="muted col-category">{tx.category}</td>
+                    <td className="muted col-account">
                       {tx.type === 'transfer' && tx.toAccount ? `${tx.account} → ${tx.toAccount}` : tx.account}
                     </td>
                     <td className={`num ${tx.type}`}>
