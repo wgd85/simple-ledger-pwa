@@ -179,7 +179,7 @@ npm run build    # 타입체크 + 프로덕션 빌드 (dist/)
 
 ## 배포
 
-Vercel에 그대로 올리면 됩니다 (`vercel.json`에 Vite 프리셋·헤더 설정 포함).
+Vercel에 그대로 올리면 됩니다 (`vercel.json`에 Vite 프리셋·캐시 헤더 포함). `/api/auth`·`/api/ledger`는 파일시스템 라우트인 서버리스 함수라 SPA 폴백에 삼켜지지 않습니다. 앱은 화면이 하나뿐이라 SPA catch-all rewrite를 두지 않았습니다(심층 경로는 404).
 
 ```bash
 vercel --prod
