@@ -252,4 +252,24 @@ describe('돈톡 /api/ledger', () => {
     );
     expect(tooLarge.status).toBe(413);
   });
+
+  it('계정이 지워지면 남은 세션 쿠키로 장부를 읽고 쓰지 못한다', async () => {
+    const store = memoryStore();
+    const { cookie } = await setupMaster(store);
+    await handleLedger(
+      { method: 'PUT', body: { ledger: { transactions: [], accounts: [] } }, cookie },
+      ledgerDeps({ store, secret: SECRET }),
+    );
+    expect(store.ledgers.size).toBe(1);
+
+    // 운영자 초기화처럼 회원 행을 지운 뒤, 예전 쿠키는 무효가 된다.
+    await store.saveUsers([]);
+    const read = await handleLedger({ method: 'GET', body: {}, cookie }, ledgerDeps({ store, secret: SECRET }));
+    expect(read.status).toBe(401);
+    const write = await handleLedger(
+      { method: 'PUT', body: { ledger: { transactions: [], accounts: [] } }, cookie },
+      ledgerDeps({ store, secret: SECRET }),
+    );
+    expect(write.status).toBe(401);
+  });
 });

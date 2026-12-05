@@ -26,6 +26,11 @@ export async function handleLedger(input: { method: string; body: Record<string,
   if (!session) return fail(401, 'login_required', '로그인하면 장부가 서버에 저장돼요.');
 
   try {
+    // 서명이 맞아도 계정이 지워졌으면 세션은 무효다(삭제된 계정의 옛 쿠키로 장부를 만들지 못하게).
+    const users = await deps.store.loadUsers();
+    if (!users.some((user) => user.id === session.sub)) {
+      return fail(401, 'login_required', '로그인 정보가 만료됐어요. 다시 로그인해 주세요.');
+    }
     if (input.method === 'GET') {
       const record = await deps.store.readLedger(session.sub);
       return ok({ ledger: record?.ledger ?? null, updatedAt: record?.updatedAt ?? null });
