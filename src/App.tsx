@@ -5,7 +5,7 @@ import type { ChatMessage } from './components/ChatPanel';
 import { useSpeech } from './hooks/useSpeech';
 import { createStorage } from '../lib/storage-adapter';
 import { createSeedState } from '../lib/seed';
-import { createEmptyState, type LedgerState } from '../lib/model';
+import { createEmptyState, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
 import { parseLedgerText, parsedToTx } from '../lib/ai-parser';
 import { buildBriefing } from '../lib/insights';
@@ -70,17 +70,14 @@ export default function App() {
   }, [toast]);
 
   const submit = useCallback(
-    async (raw: string) => {
+    async (raw: string, source: Tx['source'] = 'text') => {
       const text = raw.trim();
       const current = stateRef.current;
       if (!text || !current) return;
 
       speech.silence();
       setInput('');
-      setMessages((prev) => [
-        ...prev,
-        { id: `m-${Date.now()}-u`, role: 'user', text, ts: Date.now() },
-      ]);
+      setMessages((prev) => [...prev.slice(-40), { id: `m-${Date.now()}-u`, role: 'user', text, ts: Date.now() }]);
       setThinking(true);
 
       await new Promise((resolve) => setTimeout(resolve, 320));
@@ -88,7 +85,7 @@ export default function App() {
       const at = new Date();
       const result = parseLedgerText(text, { now: at, state: current });
       if (result.tx) {
-        const tx = parsedToTx(result.tx, at, speech.supported ? 'voice' : 'text');
+        const tx = parsedToTx(result.tx, at, source);
         const next: LedgerState = {
           ...current,
           transactions: [...current.transactions, tx],
@@ -99,7 +96,7 @@ export default function App() {
       }
 
       setMessages((prev) => [
-        ...prev,
+        ...prev.slice(-40),
         {
           id: `m-${Date.now()}-a`,
           role: 'ai',
@@ -173,6 +170,7 @@ export default function App() {
         onInput={setInput}
         onSubmit={submit}
         onChip={handleChip}
+        onVoice={(text) => void submit(text, 'voice')}
         onToggleVoice={toggleVoice}
         onOpenExport={() => setExportOpen(true)}
       />

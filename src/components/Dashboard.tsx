@@ -21,6 +21,7 @@ interface Props {
   onInput: (value: string) => void;
   onSubmit: (value: string) => void;
   onChip: (value: string) => void;
+  onVoice: (value: string) => void;
   onToggleVoice: () => void;
   onOpenExport: () => void;
 }
@@ -38,6 +39,7 @@ export function Dashboard({
   onInput,
   onSubmit,
   onChip,
+  onVoice,
   onToggleVoice,
   onOpenExport,
 }: Props) {
@@ -71,7 +73,7 @@ export function Dashboard({
         onChip={onChip}
         onMic={() => {
           if (speech.listening) speech.stop();
-          else speech.start((text) => onSubmit(text));
+          else speech.start((text) => onVoice(text));
         }}
         listening={speech.listening}
         listeningText={speech.listeningText}
