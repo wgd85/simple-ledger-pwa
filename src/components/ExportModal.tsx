@@ -92,7 +92,7 @@ export function ExportModal({ open, now, transactions, onClose, onReset }: Props
         <header className="sheet-head">
           <div>
             <h2 id="export-title">상세 내역 · 내보내기</h2>
-            <p>기간을 고르면 CSV(엑셀 호환)나 XLSX로 바로 저장돼요.</p>
+            <p>기간을 골라 CSV·XLSX로 저장하세요.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
             <CloseIcon width={20} height={20} />
