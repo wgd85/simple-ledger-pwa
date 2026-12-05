@@ -150,6 +150,16 @@ export default function App() {
       ]);
       setThinking(false);
 
+      // 모바일에서 고정 입력 바가 답변을 가리면, 답변이 보이도록 조금 내린다.
+      requestAnimationFrame(() => {
+        const chat = document.querySelector('.chat');
+        if (!chat) return;
+        const composer = document.querySelector('.composer');
+        const limit = composer ? composer.getBoundingClientRect().top : window.innerHeight;
+        const bottom = chat.getBoundingClientRect().bottom;
+        if (bottom > limit) window.scrollBy({ top: bottom - limit + 16, behavior: 'smooth' });
+      });
+
       if (current.settings.voice) {
         const spoken = result.reply.length > 130 ? result.reply : `${text}. ${result.reply}`;
         speech.speak(spoken);

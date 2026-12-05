@@ -78,7 +78,7 @@ export function Composer({
             className="input"
             value={listening && listeningText ? listeningText : value}
             onChange={(event) => onChange(event.target.value)}
-            placeholder={listening ? '듣고 있어요…' : '예: 치과에서 21,700원 썼어'}
+            placeholder={listening ? '듣고 있어요…' : '예: 치과 21,700원'}
             aria-label="거래 내용 입력"
             enterKeyHint="send"
             autoComplete="off"
