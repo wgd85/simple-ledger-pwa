@@ -36,7 +36,7 @@ export function HudView({
 }: Props) {
   const metrics = hudMetrics(summary);
   const last = [...messages].reverse().find((m) => m.role === 'ai');
-  const line = thinking ? '기록하는 중…' : hudLine(last?.text ?? '한 줄만 말하면 기록해요');
+  const line = thinking ? '기록하는 중…' : hudLine(last?.text ?? '한 줄만 말하면 기록해요', 140);
 
   return (
     <div className="hud" role="region" aria-label="HUD 모드">
