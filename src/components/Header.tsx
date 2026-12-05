@@ -70,7 +70,9 @@ export function Header({
           {userEmail ? (
             <span className="account-dot" aria-hidden="true" />
           ) : (
-            <span aria-hidden="true">{setupRequired ? '🔧 ' : '🔑 '}</span>
+            <span className="account-emoji" aria-hidden="true">
+              {setupRequired ? '🔧' : '🔑'}
+            </span>
           )}
           <span className="account-label">{accountLabel}</span>
         </button>

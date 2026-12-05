@@ -2427,3 +2427,23 @@ td.invest {
     max-width: 58px;
   }
 }
+
+/* 좁은 화면: 브랜드와 4개 버튼이 겹치지 않도록 HUD 토글·계정 아이콘을 접는다 */
+@media (max-width: 560px) {
+  .topbar .hud-toggle {
+    display: none;
+  }
+  .topbar .account-emoji {
+    display: none;
+  }
+  .topbar .account-btn {
+    padding: 0 10px;
+  }
+  .brand-text {
+    overflow: hidden;
+  }
+  .brand-text span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

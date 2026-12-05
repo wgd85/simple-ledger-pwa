@@ -173,7 +173,7 @@ Vercel 환경변수(Production·Preview): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # 단위 테스트 117개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
+npm test         # 단위 테스트 118개 (파서·분류·다중 파싱·명령·계산·저장 큐·내보내기·인증·약관)
 npm run build    # 타입체크 + 프로덕션 빌드 (dist/)
 ```
 
