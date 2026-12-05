@@ -2126,3 +2126,10 @@ td.invest {
     padding-bottom: calc(220px + var(--safe-bottom));
   }
 }
+
+/* 데스크톱에서도 입력 바가 답변을 가리지 않도록, 높이가 낮은 화면은 예시 칩을 접는다 */
+@media (min-width: 760px) and (max-height: 940px) {
+  .composer-examples {
+    display: none;
+  }
+}
