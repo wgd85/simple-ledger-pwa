@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MicIcon, SendIcon } from './icons';
 
 interface Props {
@@ -27,12 +27,22 @@ export function Composer({
   showExamples,
 }: Props) {
   const [flash, setFlash] = useState(false);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const shown = listening && listeningText ? listeningText : value;
 
   useEffect(() => {
     if (!flash) return;
     const id = setTimeout(() => setFlash(false), 900);
     return () => clearTimeout(id);
   }, [flash]);
+
+  // 카드·은행 알림을 여러 줄로 붙여넣을 수 있게 입력창이 최대 4줄까지 늘어난다.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [shown]);
 
   const submit = (text: string) => {
     const trimmed = text.trim();
@@ -74,16 +84,24 @@ export function Composer({
             {listening && <span className="pulse" aria-hidden="true" />}
           </button>
 
-          <input
+          <textarea
+            ref={areaRef}
             className="input"
-            value={listening && listeningText ? listeningText : value}
+            value={shown}
             onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                submit(shown);
+              }
+            }}
             placeholder={listening ? '듣고 있어요…' : '예: 치과 21,700원'}
             aria-label="거래 내용 입력"
             enterKeyHint="send"
             autoComplete="off"
             readOnly={listening}
-            maxLength={120}
+            maxLength={600}
+            rows={1}
           />
 
           <button type="submit" className="send" aria-label="기록하기">
@@ -96,7 +114,7 @@ export function Composer({
         ) : notice ? (
           <p className="hint warn">{notice}</p>
         ) : (
-          <p className="hint">한 줄이면 충분해요 · 금액·상점·수단은 자동으로 정리돼요</p>
+          <p className="hint">한 줄이면 충분해요 · 여러 건은 쉼표나 줄바꿈으로 이어 붙여도 돼요</p>
         )}
       </div>
     </form>
