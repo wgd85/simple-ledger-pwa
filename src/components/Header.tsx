@@ -4,11 +4,13 @@ import { SpeakerIcon, SpeakerOffIcon } from './icons';
 interface Props {
   now: Date;
   voiceOn: boolean;
+  hudOn: boolean;
   onToggleVoice: () => void;
+  onToggleHud: () => void;
   onOpenExport: () => void;
 }
 
-export function Header({ now, voiceOn, onToggleVoice, onOpenExport }: Props) {
+export function Header({ now, voiceOn, hudOn, onToggleVoice, onToggleHud, onOpenExport }: Props) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -24,6 +26,15 @@ export function Header({ now, voiceOn, onToggleVoice, onOpenExport }: Props) {
       </div>
 
       <div className="topbar-actions">
+        <button
+          type="button"
+          className={`ghost-btn hud-toggle ${hudOn ? 'on' : ''}`}
+          onClick={onToggleHud}
+          aria-pressed={hudOn}
+          title={hudOn ? 'HUD 모드 끄기' : '스마트 글래스 HUD 모드'}
+        >
+          HUD
+        </button>
         <button
           type="button"
           className={`icon-btn ${voiceOn ? 'on' : ''}`}

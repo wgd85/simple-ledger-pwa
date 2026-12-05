@@ -1,0 +1,228 @@
+import { describe, expect, it } from 'vitest';
+import { createEmptyState, type Tx } from '../lib/model';
+import { interpretLedgerInput } from '../lib/ledger-commands';
+import { computeSummary } from '../lib/finance';
+import { hudLine, hudMetrics } from '../lib/hud';
+import { QueuedStorageAdapter, type StorageAdapter } from '../lib/storage-adapter';
+
+const NOW = new Date(2026, 11, 5, 10, 30, 0); // 2026-12-05 (토)
+
+let seq = 0;
+function tx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx {
+  seq += 1;
+  return {
+    id: `t-${seq}`,
+    merchant: '테스트',
+    category: '기타',
+    account: '국민카드',
+    source: 'text',
+    createdAt: `2026-12-05T10:00:0${seq % 10}.000Z`,
+    ...partial,
+  };
+}
+
+function baseState() {
+  const state = createEmptyState(NOW, 1000000);
+  state.transactions = [
+    tx({ type: 'expense', amount: 12000, merchant: '이마트', category: '생활', date: '2026-12-02', account: '신한카드', createdAt: '2026-12-02T10:00:00.000Z' }),
+    tx({ type: 'expense', amount: 21700, merchant: '치과', category: '의료', date: '2026-12-05', createdAt: '2026-12-05T09:00:00.000Z' }),
+    tx({ type: 'expense', amount: 5600, merchant: '스타벅스', category: '카페', date: '2026-12-05', createdAt: '2026-12-05T09:10:00.000Z' }),
+    tx({ type: 'expense', amount: 2500, merchant: '메가커피', category: '카페', date: '2026-12-05', createdAt: '2026-12-05T09:20:00.000Z' }),
+    tx({ type: 'expense', amount: 40000, merchant: '백반집', category: '식비', date: '2026-11-20', createdAt: '2026-11-20T12:00:00.000Z' }),
+  ];
+  return state;
+}
+
+const ctxOf = (state = baseState()) => ({ now: NOW, state });
+
+describe('복합 문장 다중 기록', () => {
+  it('한 문장에 섞인 지출·수입을 순서대로 나눈다', () => {
+    const result = interpretLedgerInput('오늘 점심 9,000원, 마트 32,000원 썼고 월급 100만 원 들어왔어', ctxOf());
+    expect(result.action).toBe('record');
+    expect(result.items.map((item) => item.amount)).toEqual([9000, 32000, 1000000]);
+    expect(result.items.map((item) => item.type)).toEqual(['expense', 'expense', 'income']);
+    expect(result.items[1]).toMatchObject({ merchant: '마트', category: '생활' });
+    expect(result.items[2]).toMatchObject({ merchant: '월급', category: '급여' });
+    expect(result.reply).toContain('3건');
+    expect(result.reply).toContain('이번 달 지출');
+  });
+
+  it('카드·은행 알림 문자 여러 줄을 한 번에 기록한다', () => {
+    const sms = [
+      '[국민카드] 12/05 09:12 스타벅스 5,600원 승인',
+      '[국민카드] 12/05 12:40 김밥천국 8,000원 승인',
+      '[카카오뱅크] 12/05 09:00 급여 3,200,000원 입금',
+    ].join('\n');
+    const result = interpretLedgerInput(sms, ctxOf());
+
+    expect(result.action).toBe('record');
+    expect(result.items).toHaveLength(3);
+    expect(result.items.map((item) => item.amount)).toEqual([5600, 8000, 3200000]);
+    expect(result.items.map((item) => item.account)).toEqual(['국민카드', '국민카드', '카카오뱅크']);
+    expect(result.items.every((item) => item.date === '2026-12-05')).toBe(true);
+    expect(result.items[2].type).toBe('income');
+  });
+
+  it('알림 속 잔액은 거래로 만들지 않는다', () => {
+    const result = interpretLedgerInput('[국민카드] 12/05 09:12 스타벅스 5,600원 승인 잔액 1,200,000원', ctxOf());
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].amount).toBe(5600);
+  });
+});
+
+describe('직전 기록 수정', () => {
+  it('"A가 아니라 B"로 금액을 고친다', () => {
+    const result = interpretLedgerInput('방금 치과 21,700원이 아니라 27,100원이야', ctxOf());
+    expect(result.action).toBe('edit');
+    expect(result.edits).toHaveLength(1);
+    expect(result.edits?.[0].before.amount).toBe(21700);
+    expect(result.edits?.[0].after.amount).toBe(27100);
+    expect(result.reply).toContain('27,100원');
+  });
+
+  it('"B원으로 바꿔"는 마지막 기록을 고친다', () => {
+    const result = interpretLedgerInput('방금 거 6,500원으로 바꿔', ctxOf());
+    expect(result.action).toBe('edit');
+    expect(result.edits?.[0].before.merchant).toBe('메가커피');
+    expect(result.edits?.[0].after.amount).toBe(6500);
+  });
+
+  it('없는 금액을 고치려 하면 대상을 지어내지 않는다', () => {
+    const result = interpretLedgerInput('99,900원이 아니라 88,000원이야', ctxOf());
+    expect(result.action).toBe('ask');
+    expect(result.edits).toBeUndefined();
+    expect(result.reply).toContain('찾지 못했어요');
+  });
+
+  it('"커피가 아니라 차 4,500원"은 수정이 아니라 새 기록이다', () => {
+    const result = interpretLedgerInput('커피가 아니라 차 4,500원', ctxOf());
+    expect(result.action).toBe('record');
+    expect(result.items).toHaveLength(1);
+  });
+});
+
+describe('직전 기록 삭제', () => {
+  it('"방금 거 취소해줘"는 가장 최근 기록을 지운다', () => {
+    const result = interpretLedgerInput('방금 거 취소해줘', ctxOf());
+    expect(result.action).toBe('delete');
+    expect(result.deleted).toHaveLength(1);
+    expect(result.deleted?.[0].merchant).toBe('메가커피');
+  });
+
+  it('"마지막 내역 취소해 줘"도 같은 뜻으로 알아듣는다', () => {
+    const result = interpretLedgerInput('마지막 내역 취소해 줘', ctxOf());
+    expect(result.action).toBe('delete');
+    expect(result.deleted?.[0].merchant).toBe('메가커피');
+  });
+
+  it('"마지막 두 건 지워"는 두 건을 지운다', () => {
+    const result = interpretLedgerInput('마지막 두 건 지워', ctxOf());
+    expect(result.action).toBe('delete');
+    expect(result.deleted).toHaveLength(2);
+  });
+
+  it('알림 문구의 "승인취소"는 삭제 명령이 아니다', () => {
+    const result = interpretLedgerInput('스타벅스 5,600원 승인취소', ctxOf());
+    expect(result.action).toBe('record');
+    expect(result.items).toHaveLength(1);
+  });
+
+  it('"취소 수수료를 냈다"는 기록이지 삭제가 아니다', () => {
+    const result = interpretLedgerInput('마지막 커피 취소 수수료 5,000원 냈어', ctxOf());
+    expect(result.action).toBe('record');
+    expect(result.items[0].amount).toBe(5000);
+  });
+});
+
+describe('자연어 지출 질의', () => {
+  it('이번 달 카페 지출을 분류로 합산한다', () => {
+    const result = interpretLedgerInput('이번 달 커피에 얼마 썼어?', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('이번 달');
+    expect(result.reply).toContain('카페');
+    expect(result.reply).toContain('8,100원');
+    expect(result.reply).toContain('2건');
+  });
+
+  it('지난달 식비를 기간으로 나눠 답한다', () => {
+    const result = interpretLedgerInput('지난달 식비 얼마야?', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('지난달');
+    expect(result.reply).toContain('40,000원');
+  });
+
+  it('분류 없이 전체 지출과 가장 많이 쓴 항목을 알려준다', () => {
+    const result = interpretLedgerInput('이번 달 얼마 썼어?', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('이번 달 지출');
+    expect(result.reply).toContain('가장 많이 쓴 건');
+  });
+
+  it('가맹점 이름으로도 찾는다', () => {
+    const result = interpretLedgerInput('이번 달 스타벅스에 얼마 썼어?', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('스타벅스');
+    expect(result.reply).toContain('5,600원');
+  });
+
+  it('잔고 질문은 3대 지표로 답한다', () => {
+    const state = baseState();
+    const result = interpretLedgerInput('지금 잔고 얼마야?', { now: NOW, state });
+    const summary = computeSummary(state, NOW);
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('총 잔고');
+    expect(result.reply).toContain(summary.totalBalance.toLocaleString('ko-KR'));
+  });
+});
+
+describe('HUD 모드 표시값', () => {
+  it('총 잔고와 오늘 쓸 수 있는 돈 두 숫자만 크게 쓴다', () => {
+    const summary = computeSummary(baseState(), NOW);
+    const metrics = hudMetrics(summary);
+    expect(metrics.balance).toMatch(/^₩/);
+    expect(metrics.available).toContain('원');
+    expect(metrics.caption).toContain('12월');
+    expect(metrics.tight).toBe(false);
+  });
+
+  it('브리핑은 한 줄로 줄인다', () => {
+    expect(hudLine('첫 줄\n둘째 줄')).toBe('첫 줄 둘째 줄');
+    expect(hudLine('가'.repeat(100), 20)).toHaveLength(20);
+  });
+});
+
+describe('오프라인 저장 큐', () => {
+  class FlakyAdapter implements StorageAdapter {
+    readonly name = 'flaky';
+    fail = true;
+    saved: unknown[] = [];
+    async load() {
+      return null;
+    }
+    async save(state: unknown) {
+      if (this.fail) throw new Error('offline');
+      this.saved.push(state);
+    }
+    async clear() {}
+  }
+
+  it('저장 실패를 붙잡아 두고 연결되면 다시 저장한다', async () => {
+    const inner = new FlakyAdapter();
+    const storage = new QueuedStorageAdapter(inner);
+    const state = baseState();
+
+    const statuses: string[] = [];
+    storage.subscribe((status) => statuses.push(status));
+
+    await storage.save(state);
+    expect(storage.queued).toBe(true);
+    expect(await storage.load()).toBe(state);
+    expect(statuses).toEqual(['pending']);
+
+    inner.fail = false;
+    expect(await storage.flush()).toBe(true);
+    expect(storage.queued).toBe(false);
+    expect(inner.saved).toHaveLength(1);
+    expect(statuses).toEqual(['pending', 'idle']);
+  });
+});

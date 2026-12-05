@@ -51,6 +51,8 @@ export interface Settings {
   safetyBuffer: number;
   /** 음성 브리핑 기본값 */
   voice: boolean;
+  /** 스마트 글래스용 HUD 모드 */
+  hudMode: boolean;
 }
 
 export interface LedgerState {
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   payday: 25,
   safetyBuffer: 100000,
   voice: true,
+  hudMode: false,
 };
 
 export function uid(prefix = 'tx'): string {

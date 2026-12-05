@@ -1,0 +1,417 @@
+/**
+ * 대화형 장부 명령 — 기록 말고도 "고치기·지우기·얼마 썼는지 묻기"를 알아듣는다.
+ *
+ *   "방금 치과 21,700원이 아니라 27,100원이야"  → 마지막(또는 21,700원) 기록 수정
+ *   "마지막 내역 취소해 줘"                     → 최근 기록 삭제
+ *   "이번 달 커피에 얼마 썼어?"                 → 기간·분류 지출 질의
+ *
+ * 기록 자체는 ai-parser 의 규칙 파서가 맡고, 여기서는 명령 의도만 먼저 가려낸다.
+ */
+import type { LedgerState, Tx, TxType } from './model';
+import type { ParseContext, ParseDetail, ParsedTransaction } from './ai-parser';
+import {
+  convertSinoWords,
+  extractAllAmounts,
+  inferCategory,
+  normalizeText,
+  parseLedgerTextMany,
+} from './ai-parser';
+import { addDays, startOfDay, toISODate } from './date-utils';
+import { computeSummary } from './finance';
+import { wonKo, wonShort } from './format';
+
+export type InterpretAction = 'record' | 'edit' | 'delete' | 'query' | 'ask';
+
+export interface EditPair {
+  id: string;
+  before: Tx;
+  after: Tx;
+}
+
+export interface InterpretResult {
+  action: InterpretAction;
+  items: ParsedTransaction[];
+  reply: string;
+  detail: ParseDetail[];
+  confidence: number;
+  engine: string;
+  edits?: EditPair[];
+  deleted?: Tx[];
+  chips?: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* 공통                                                                */
+/* ------------------------------------------------------------------ */
+
+const PARTICLE_RE = /(에서|에게서|한테서|에게|한테|으로|로|은|는|이|가|을|를|에|의|도|만|와|과|랑|야|요|냐|니)$/u;
+
+function stripParticle(token: string): string {
+  const stripped = token.replace(PARTICLE_RE, '');
+  return stripped.length >= 2 ? stripped : token;
+}
+
+function sortRecent(txs: Tx[]): Tx[] {
+  return txs
+    .map((tx, index) => ({ tx, index }))
+    .sort((a, b) => {
+      const byCreated = b.tx.createdAt.localeCompare(a.tx.createdAt);
+      return byCreated !== 0 ? byCreated : b.index - a.index;
+    })
+    .map((row) => row.tx);
+}
+
+function askResult(reply: string, detail: ParseDetail[] = []): InterpretResult {
+  return { action: 'ask', items: [], reply, detail, confidence: 0.3, engine: 'local-ko-rules' };
+}
+
+function summaryTail(state: LedgerState, now: Date): string {
+  const summary = computeSummary(state, now);
+  return `이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 삭제                                                                */
+/* ------------------------------------------------------------------ */
+
+const DELETE_VERB = /(삭제|지워|지울|지우|취소|없애|빼\s*(?:줘|버려|버리)|무효)/;
+const DELETE_IMPERATIVE = /(삭제|지워|지울|지우|없애|빼\s*줘|취소\s*(?:해|해줘|해\s*줘|해주세요|할래))/;
+const LAST_REFERENCE = /(방금|마지막|직전|최근|아까|그거|그\s*거|그\s*내역|이번\s*거|조금\s*전|마지막\s*내역)/;
+
+const KOREAN_COUNT: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5 };
+
+function deleteCount(text: string): number {
+  const numeric = /(\d+)\s*(?:건|개)/.exec(text);
+  if (numeric) return Math.min(5, Math.max(1, Number(numeric[1])));
+  const korean = /(한|두|세|네|다섯)\s*(?:건|개)/.exec(text);
+  return korean ? KOREAN_COUNT[korean[1]] : 1;
+}
+
+function isDeleteCommand(text: string): boolean {
+  if (!DELETE_VERB.test(text)) return false;
+  // "방금 거 취소해줘"처럼 참조가 없어도 명령형이면 삭제. "승인취소" 같은 알림 문구는 걸러진다.
+  if (DELETE_IMPERATIVE.test(text)) return true;
+  // "방금 거 취소"처럼 '해'를 빼먹은 명령도, 지우라는 참조가 있을 때만 받는다.
+  return LAST_REFERENCE.test(text) && /취소\s*$/.test(text);
+}
+
+function parseDeleteCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  if (!isDeleteCommand(text)) return null;
+
+  const count = deleteCount(text);
+  const category = inferCategory(text).category;
+  const pool = sortRecent(ctx.state.transactions).filter((tx) =>
+    category === '기타' ? true : tx.category === category,
+  );
+  const targets = pool.slice(0, count);
+
+  if (!targets.length) {
+    const what = category === '기타' ? '' : `${category} `;
+    return askResult(`지울 ${what}기록이 없어요.`, [{ label: '삭제', value: '0건' }]);
+  }
+
+  const removed = new Set(targets.map((tx) => tx.id));
+  const next: LedgerState = {
+    ...ctx.state,
+    transactions: ctx.state.transactions.filter((tx) => !removed.has(tx.id)),
+  };
+  const summary = computeSummary(next, ctx.now);
+  const label =
+    targets.length === 1
+      ? `${targets[0].merchant} ${wonKo(targets[0].amount)}`
+      : `${targets.length}건`;
+
+  return {
+    action: 'delete',
+    items: [],
+    reply: `${label}${targets.length === 1 ? ' 기록을' : '을'} 지웠어요. ${summaryTail(next, ctx.now)}`,
+    detail: [
+      { label: '삭제', value: `${targets.length}건` },
+      { label: '이번 달 지출', value: wonKo(summary.monthExpense) },
+    ],
+    confidence: 0.93,
+    engine: 'local-ko-rules',
+    deleted: targets,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 수정                                                                */
+/* ------------------------------------------------------------------ */
+
+const EDIT_INTENT = /(아니라|아니고|아니에요|아니야|말고|바꿔|바꾸|수정|정정|고쳐|틀렸)/;
+const EDIT_VERB = /(바꿔|바꾸|수정|정정|고쳐|틀렸)/;
+
+function isEditCommand(text: string): boolean {
+  if (!EDIT_INTENT.test(text)) return false;
+  if (EDIT_VERB.test(text)) return true;
+  // "A가 아니라 B"는 양쪽 금액이 있어야 '직전 기록을 고치는 말'로 본다.
+  // "커피가 아니라 차 4,500원"처럼 새 기록 문장을 수정으로 오해하지 않는다.
+  return extractAllAmounts(convertSinoWords(text)).length >= 2;
+}
+
+function parseEditCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  if (!isEditCommand(text)) return null;
+
+  const amounts = extractAllAmounts(convertSinoWords(text));
+  if (!amounts.length) {
+    return askResult('얼마로 고칠지 알려 주세요. 예: "방금 거 27,100원으로 바꿔"', [
+      { label: '수정', value: '금액 필요' },
+    ]);
+  }
+
+  const oldAmount = amounts.length >= 2 ? amounts[0].amount : null;
+  const newAmount = amounts.length >= 2 ? amounts[1].amount : amounts[0].amount;
+  if (!newAmount || newAmount < 100) {
+    return askResult('금액을 다시 한 번 확인해 주세요.');
+  }
+
+  const recent = sortRecent(ctx.state.transactions);
+  const target = oldAmount != null ? recent.find((tx) => tx.amount === oldAmount) : recent[0];
+
+  if (!target) {
+    if (oldAmount != null) {
+      return askResult(
+        `${wonKo(oldAmount)} 기록을 찾지 못했어요. 최근 기록은 ${recent[0] ? `${recent[0].merchant} ${wonKo(recent[0].amount)}` : '없어요'}.`,
+        [{ label: '수정', value: '대상 없음' }],
+      );
+    }
+    return askResult('고칠 기록이 아직 없어요. 먼저 한 줄로 기록해 주세요.');
+  }
+
+  if (target.amount === newAmount) {
+    return askResult(`${target.merchant}은 이미 ${wonKo(newAmount)}으로 기록돼 있어요.`);
+  }
+
+  const after: Tx = { ...target, amount: newAmount };
+  const next: LedgerState = {
+    ...ctx.state,
+    transactions: ctx.state.transactions.map((tx) => (tx.id === target.id ? after : tx)),
+    updatedAt: ctx.now.toISOString(),
+  };
+  const summary = computeSummary(next, ctx.now);
+
+  return {
+    action: 'edit',
+    items: [],
+    reply: `${target.merchant} ${wonKo(target.amount)} → ${wonKo(newAmount)}으로 고쳤어요. ${summaryTail(next, ctx.now)}`,
+    detail: [
+      { label: '수정', value: `${wonKo(target.amount)} → ${wonKo(newAmount)}` },
+      { label: '이번 달 지출', value: wonKo(summary.monthExpense) },
+    ],
+    confidence: 0.94,
+    engine: 'local-ko-rules',
+    edits: [{ id: target.id, before: target, after }],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 질의                                                                */
+/* ------------------------------------------------------------------ */
+
+const QUERY_INTENT = /(얼마|몇\s*(?:원|건)|합계|총액|총\s*지출|지출액|수입액|잔고|남은\s*돈|쓸\s*수\s*있는)/;
+
+const PERIOD_WORDS = new Set([
+  '이번', '이번달', '이번달에', '이달', '지난', '지난달', '저번', '저번달', '다음', '다음달',
+  '지난주', '저번주', '이번주', '이번주에', '올해', '작년', '오늘', '어제', '그저께', '그제',
+  '현재', '지금', '그동안', '전체', '모두', '다',
+]);
+
+const QUERY_WORDS = new Set([
+  '얼마', '얼마나', '얼마야', '얼마예요', '얼마인가요', '몇', '원', '건', '개', '정도', '쯤', '좀',
+  '지출', '수입', '사용', '사용액', '지출액', '수입액', '합계', '총액', '총', '있어', '있나요',
+  '알려줘', '보여줘', '궁금해', '썼어', '썼', '쓴', '쓰', '쓰고', '나', '내', '내가', '달', '주',
+]);
+
+const CATEGORY_NAMES = new Set([
+  '식비', '카페', '교통', '의료', '주거', '통신', '구독', '쇼핑', '문화', '생활', '교육',
+  '보험', '경조사', '급여', '부수입', '환불', '이자',
+]);
+
+/** 분류 이름 대신 일상어로 물었을 때 분류로 바꿔 준다. */
+const GENERIC_WORDS = new Set([
+  '커피', '밥', '음식', '외식', '점심', '저녁', '아침', '배달', '간식',
+  '택시', '버스', '지하철', '주유', '주차',
+  '옷', '신발', '화장품', '책', '영화', '약', '병원', '치과', '마트', '편의점',
+  '월세', '관리비', '전기', '가스', '수도', '휴대폰', '인터넷', '구독료', '넷플릭스',
+]);
+
+function resolvePeriod(text: string, now: Date): { from: string; to: string; label: string } {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const endOfMonth = (year: number, month: number) => toISODate(new Date(year, month + 1, 0));
+
+  if (/(지난달|저번달|지난 달|저번 달)/.test(text)) {
+    const d = new Date(y, m - 1, 1);
+    return { from: toISODate(d), to: endOfMonth(d.getFullYear(), d.getMonth()), label: '지난달' };
+  }
+  if (/(올해|금년)/.test(text)) {
+    return { from: `${y}-01-01`, to: `${y}-12-31`, label: '올해' };
+  }
+  if (/(작년|지난해)/.test(text)) {
+    return { from: `${y - 1}-01-01`, to: `${y - 1}-12-31`, label: '작년' };
+  }
+  if (/(지난주|저번주|지난 주|저번 주)/.test(text)) {
+    return { ...weekRange(now, 1), label: '지난주' };
+  }
+  if (/(이번주|이번 주)/.test(text)) {
+    return { ...weekRange(now, 0), label: '이번 주' };
+  }
+  if (/(오늘|금일)/.test(text)) {
+    const today = toISODate(now);
+    return { from: today, to: today, label: '오늘' };
+  }
+  if (/(어제|어저께)/.test(text)) {
+    const yesterday = toISODate(addDays(startOfDay(now), -1));
+    return { from: yesterday, to: yesterday, label: '어제' };
+  }
+  return { from: toISODate(new Date(y, m, 1)), to: endOfMonth(y, m), label: '이번 달' };
+}
+
+function weekRange(now: Date, weeksAgo: number): { from: string; to: string } {
+  const sinceMonday = (now.getDay() + 6) % 7;
+  const monday = addDays(startOfDay(now), -sinceMonday - weeksAgo * 7);
+  return { from: toISODate(monday), to: toISODate(addDays(monday, 6)) };
+}
+
+interface QuerySubject {
+  category: string | null;
+  merchant: string | null;
+  type: TxType;
+}
+
+function readQuerySubject(text: string): QuerySubject {
+  const tokens = text
+    .replace(/[?!.,]+/g, ' ')
+    .split(/\s+/)
+    .map((token) => stripParticle(token.trim()))
+    .filter(Boolean);
+
+  let category: string | null = null;
+  let merchant: string | null = null;
+
+  for (const token of tokens) {
+    if (CATEGORY_NAMES.has(token)) {
+      category = token;
+      continue;
+    }
+    if (PERIOD_WORDS.has(token) || QUERY_WORDS.has(token)) continue;
+    if (GENERIC_WORDS.has(token)) {
+      const inferred = inferCategory(token).category;
+      if (inferred !== '기타' && !category) category = inferred;
+      continue;
+    }
+    if (!merchant && token.length >= 2) merchant = token;
+  }
+
+  const type: TxType =
+    /(수입|벌었|들어온|급여|월급)/.test(text) && !/(지출|썼|쓴)/.test(text) ? 'income' : 'expense';
+  return { category, merchant, type };
+}
+
+function parseQueryCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  if (!QUERY_INTENT.test(text)) return null;
+
+  const summary = computeSummary(ctx.state, ctx.now);
+
+  // 잔고·쓸 수 있는 돈 질문은 기간과 무관하게 바로 답한다.
+  if (/(잔고|남은\s*돈|쓸\s*수\s*있는)/.test(text) && !/(지출|수입|얼마\s*썼)/.test(text)) {
+    const tight = summary.available < 0 ? ' 남은 고정지출까지 계산하면 모자라요.' : '';
+    return {
+      action: 'query',
+      items: [],
+      reply: `총 잔고는 ${wonKo(summary.totalBalance)}, 오늘 쓸 수 있는 돈은 ${wonKo(summary.available)}이에요.${tight}`,
+      detail: [
+        { label: '총 잔고', value: wonKo(summary.totalBalance) },
+        { label: '쓸 수 있는 돈', value: wonKo(summary.available) },
+      ],
+      confidence: 0.92,
+      engine: 'local-ko-rules',
+    };
+  }
+
+  const period = resolvePeriod(text, ctx.now);
+  const { category, merchant, type } = readQuerySubject(text);
+  const rows = ctx.state.transactions.filter(
+    (tx) =>
+      tx.date >= period.from &&
+      tx.date <= period.to &&
+      tx.type === type &&
+      (!category || tx.category === category) &&
+      (!merchant || tx.merchant.includes(merchant)),
+  );
+  const total = rows.reduce((acc, tx) => acc + tx.amount, 0);
+  const count = rows.length;
+  const spendWord = type === 'income' ? '수입' : '지출';
+  const what = merchant ?? category;
+
+  let reply: string;
+  if (!count) {
+    reply = `${period.label} ${what ? `${what} ` : ''}${spendWord}은 아직 없어요.`;
+  } else if (type === 'income') {
+    reply = `${period.label} ${what ? `${what} ` : ''}수입은 ${wonKo(total)}, ${count}건이에요.`;
+  } else if (what) {
+    reply = `${period.label} ${what}에 ${wonKo(total)}, ${count}건 썼어요.`;
+  } else {
+    const top = topCategoryOf(rows);
+    reply = `${period.label} 지출은 ${wonKo(total)}, ${count}건이에요.`;
+    if (top) reply += ` 가장 많이 쓴 건 ${top.category} ${wonKo(top.amount)}이에요.`;
+  }
+
+  const detail: ParseDetail[] = [
+    { label: '기간', value: period.label },
+    { label: '건수', value: `${count}건` },
+  ];
+  if (count) detail.push({ label: spendWord, value: wonKo(total) });
+
+  return {
+    action: 'query',
+    items: [],
+    reply,
+    detail,
+    confidence: 0.9,
+    engine: 'local-ko-rules',
+    chips: category || merchant ? ['이번 달 전체 지출 얼마야?'] : undefined,
+  };
+}
+
+function topCategoryOf(rows: Tx[]): { category: string; amount: number } | null {
+  const totals = new Map<string, number>();
+  for (const tx of rows) {
+    if (tx.type !== 'expense') continue;
+    totals.set(tx.category, (totals.get(tx.category) ?? 0) + tx.amount);
+  }
+  const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  return sorted.length ? { category: sorted[0][0], amount: sorted[0][1] } : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 진입점                                                              */
+/* ------------------------------------------------------------------ */
+
+/** 한 줄 입력을 기록·수정·삭제·질의 중 하나로 해석한다. */
+export function interpretLedgerInput(raw: string, ctx: ParseContext): InterpretResult {
+  const text = normalizeText(raw);
+  if (!text) {
+    return askResult('한 줄만 말해 주세요. 예: "치과에서 21,700원 썼어"');
+  }
+
+  const deleted = parseDeleteCommand(text, ctx);
+  if (deleted) return deleted;
+
+  const edited = parseEditCommand(text, ctx);
+  if (edited) return edited;
+
+  const queried = parseQueryCommand(text, ctx);
+  if (queried) return queried;
+
+  const many = parseLedgerTextMany(raw, ctx);
+  return {
+    action: many.items.length ? 'record' : 'ask',
+    items: many.items,
+    reply: many.reply,
+    detail: many.detail,
+    confidence: many.confidence,
+    engine: many.engine,
+  };
+}

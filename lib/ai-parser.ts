@@ -254,6 +254,13 @@ function strip(c: Cluster): AmountMatch {
   return { amount: c.amount, start: c.start, end: c.end, hasWon: c.hasWon, hasUnit: c.hasUnit };
 }
 
+/** 문장에 나온 금액 후보를 모두 순서대로 돌려준다(여러 건 파싱용). */
+export function extractAllAmounts(text: string): AmountMatch[] {
+  return buildClusters(text)
+    .filter((c) => c.hasNum && c.amount >= 100)
+    .map(strip);
+}
+
 /* ------------------------------------------------------------------ */
 /* 날짜                                                                */
 /* ------------------------------------------------------------------ */
@@ -322,7 +329,7 @@ export function extractDate(text: string, now: Date): DateMatch | null {
 const TRANSFER_RE = /(이체|송금|옮겼|옮김|옮겨|이동|보냈|보내)/;
 const INCOME_RE =
   /(월급|급여|봉급|상여|보너스|수입|입금|들어왔|들어온|들어옴|받았|받음|벌었|벌이|환불|돌려받|이자|당첨|용돈|지원금|수당|정산받)/;
-const EXPENSE_RE = /(썼|쓰|샀|사서|사먹|먹었|마셨|결제|지불|냈|나갔|구입|구매|출금|질렀|씀|결재)/;
+const EXPENSE_RE = /(썼|쓰|샀|사서|사먹|먹었|마셨|결제|지불|냈|나갔|구입|구매|출금|질렀|씀|결재|승인|자동결제)/;
 
 export function detectType(text: string): { type: TxType; explicit: boolean } {
   if (TRANSFER_RE.test(text)) return { type: 'transfer', explicit: true };
@@ -433,6 +440,7 @@ const STOPWORDS = new Set([
   '오전', '오후', '저녁', '아침', '점심', '밤', '낮', '좀', '그냥', '대충', '정도', '쯤',
   '원', '어치', '개', '명', '잔', '인', '병', '봉지', '시', '분', '거', '것', '나', '내가',
   '주말', '평일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일',
+  '승인', '입금', '출금', '거래', '알림', '잔액', '잔고', '누적', '사용액', '승인금액',
 ]);
 
 const PARTICLE_RE = /(에서|에게서|한테서|에게|한테|으로|로|은|는|이|가|을|를|에|도|만|와|과|랑|께|부터|까지)$/u;
@@ -456,7 +464,7 @@ export function extractMerchant(
   const excludedSet = new Set(excluded);
   const tokens = working
     .split(/[\s,·•・/]+/)
-    .map((t) => t.replace(/[.!?~]+$/g, '').trim())
+    .map((t) => t.replace(/[.!?~]+$/g, '').replace(/^[[\](){}<>"'·•]+|[[\](){}<>"'·•]+$/g, '').trim())
     .filter(Boolean)
     .filter((t) => !/^[0-9.,]+$/.test(t))
     .filter((t) => !STOPWORDS.has(t))
@@ -604,6 +612,202 @@ export const localParser: AiParser = {
   name: 'local-ko-rules',
   parse: async (text, ctx) => parseLedgerText(text, ctx),
 };
+
+/* ------------------------------------------------------------------ */
+/* 여러 건 한 번에 — 복합 문장 / 카드·은행 알림 여러 줄 붙여넣기           */
+/* ------------------------------------------------------------------ */
+
+export interface ParseManyResult {
+  /** 한 줄에 여러 건이 섞여도 순서대로 담긴다. */
+  items: ParsedTransaction[];
+  reply: string;
+  detail: ParseDetail[];
+  confidence: number;
+  engine: string;
+}
+
+/** 줄바꿈은 살리고 나머지 공백만 정리한다. */
+function normalizeLines(raw: string): string[] {
+  return raw
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[￦₩]/g, '원')
+    .replace(/[\u00a0\u200b]/g, ' ')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+/** 날짜·시간 표기는 금액 후보에서 빼되, 글자 수는 유지해 위치를 보존한다. */
+const DATE_SCAN =
+  /(?:\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일|지난달\s*\d{1,2}\s*일|\d{1,2}\s*일\s*(?:전|뒤|후)|\d{1,2}\s*\/\s*\d{1,2}|오늘|어제|어저께|그저께|그제|엊그제|(?:19|20)\d{2}\s*년/g;
+const TIME_SCAN = /\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?|\d{1,2}\s*:\s*\d{2}/g;
+
+function spanMatches(text: string, pattern: RegExp): { start: number; end: number }[] {
+  const re = new RegExp(pattern.source, 'g');
+  const spans: { start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    spans.push({ start: m.index, end: m.index + m[0].length });
+    if (!m[0].length) re.lastIndex += 1;
+  }
+  return spans;
+}
+
+function blankOut(text: string, spans: { start: number; end: number }[]): string {
+  const chars = text.split('');
+  for (const span of spans) {
+    for (let i = span.start; i < span.end && i < chars.length; i += 1) chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
+/** 다음 금액 앞의 머리말(상점·수입 이름)이 시작하는 자리에서 문장을 끊는다. */
+const CUE_TOKEN_RE = /(썼|샀|마셨|먹었|결제|지불|냈|보냈|보내|이체|송금|출금|입금|승인|들어왔|받았|질렀|구입|구매|씀|나갔|환불)/;
+
+function betweenBoundary(text: string, from: number, to: number): number {
+  const between = text.slice(from, to);
+  const separators = [between.lastIndexOf(','), between.lastIndexOf(';'), between.lastIndexOf('·'), between.lastIndexOf('•')];
+  const sep = Math.max(...separators);
+  if (sep >= 0) return from + sep + 1;
+
+  const andIdx = between.lastIndexOf('그리고');
+  if (andIdx >= 0) return from + andIdx + '그리고'.length;
+
+  const trimmed = between.replace(/\s+$/, '');
+  const head = /([가-힣A-Za-z][가-힣A-Za-z0-9]{1,})\s*$/.exec(trimmed);
+  if (head) {
+    // '이체하고', '썼고'처럼 앞 건의 동작이면 끊지 않고 왼쪽 문장에 남긴다.
+    if (CUE_TOKEN_RE.test(head[1])) return to;
+    return from + head.index;
+  }
+  return to;
+}
+
+interface AmountWindow {
+  text: string;
+  amount: number;
+}
+
+/** 한 줄을 금액 기준으로 잘라 각 건의 문맥(상점·동작)을 만든다. */
+function lineAmountWindows(line: string): AmountWindow[] {
+  const source = convertSinoWords(line);
+  const masked = blankOut(source, [...spanMatches(source, DATE_SCAN), ...spanMatches(source, TIME_SCAN)]);
+  const balanceSpans: { start: number; end: number }[] = [];
+  const all = extractAllAmounts(masked).filter((c) => {
+    // '잔액 4,500,000원' 같은 알림 속 잔고는 거래가 아니다.
+    const before = masked.slice(Math.max(0, c.start - 8), c.start);
+    if (/(잔액|잔고|누적|한도|잔여|포인트|사용가능)/.test(before)) {
+      balanceSpans.push({ start: c.start, end: c.end });
+      return false;
+    }
+    return true;
+  });
+  if (!all.length) return [];
+
+  // 걸러낸 잔액 숫자는 문장에서도 지워, 남은 한 건의 파싱이 잔액을 집지 않게 한다.
+  const clean = blankOut(source, balanceSpans);
+
+  const bounds: number[] = [0];
+  for (let i = 0; i < all.length - 1; i += 1) {
+    const boundary = betweenBoundary(clean, all[i].end, all[i + 1].start);
+    bounds.push(Math.min(Math.max(boundary, all[i].end), all[i + 1].start));
+  }
+  bounds.push(clean.length);
+
+  const windows: AmountWindow[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const text = clean.slice(bounds[i], bounds[i + 1]).trim();
+    if (text) windows.push({ text, amount: all[i].amount });
+  }
+  return windows;
+}
+
+function detailOf(parsed: ParsedTransaction, date: string): ParseDetail[] {
+  return [
+    { label: '분류', value: `${TYPE_LABEL[parsed.type]} · ${parsed.category}` },
+    { label: '수단', value: parsed.type === 'transfer' ? `${parsed.account} → ${parsed.toAccount}` : parsed.account },
+    { label: '날짜', value: date.slice(5).replace('-', '/') },
+  ];
+}
+
+/** 여러 건을 한 번에 기록했을 때의 요약 피드백 */
+function buildManyReply(items: ParsedTransaction[], state: LedgerState, now: Date): string {
+  const preview: Tx[] = items.map((item, index) => ({
+    ...item,
+    id: `preview-${index}`,
+    source: 'text',
+    createdAt: now.toISOString(),
+  }));
+  const summary = computeSummary({ ...state, transactions: [...state.transactions, ...preview] }, now);
+  const lines = items.map((item) => {
+    const label = item.type === 'income' ? '수입' : item.type === 'transfer' ? '이체' : item.category;
+    const who = item.merchant && item.merchant !== label ? `${item.merchant} · ${label}` : label;
+    return `· ${who} ${wonKo(item.amount)}`;
+  });
+  return [
+    `${items.length}건을 한 번에 기록했어요.`,
+    ...lines,
+    `이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`,
+  ].join('\n');
+}
+
+/**
+ * 복합 문장·SMS 붙여넣기를 여러 건으로 나눠 파싱한다.
+ * "오늘 점심 9,000원, 마트 32,000원 썼고 월급 100만 원 들어왔어" → 3건.
+ */
+export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyResult {
+  const engine = 'local-ko-rules';
+  const lines = normalizeLines(raw);
+  const items: ParsedTransaction[] = [];
+  let confidence = 0.95;
+
+  for (const line of lines) {
+    const lineDate = extractDate(normalizeText(line), ctx.now);
+    for (const window of lineAmountWindows(line)) {
+      const result = parseLedgerText(window.text, ctx);
+      if (!result.tx) continue;
+      const ownDate = extractDate(normalizeText(window.text), ctx.now);
+      if (!ownDate && lineDate) result.tx.date = lineDate.iso;
+      items.push(result.tx);
+      confidence = Math.min(confidence, result.confidence);
+    }
+  }
+
+  if (!items.length) {
+    return {
+      items: [],
+      reply: '금액을 못 찾았어요. "커피 4,500원"처럼 금액을 붙여 주세요.',
+      detail: [],
+      confidence: 0.2,
+      engine,
+    };
+  }
+
+  if (items.length === 1) {
+    return {
+      items,
+      reply: buildReply(items[0], ctx.state, ctx.now),
+      detail: detailOf(items[0], items[0].date),
+      confidence,
+      engine,
+    };
+  }
+
+  const expense = items.filter((i) => i.type === 'expense').reduce((acc, i) => acc + i.amount, 0);
+  const income = items.filter((i) => i.type === 'income').reduce((acc, i) => acc + i.amount, 0);
+  const detail: ParseDetail[] = [{ label: '건수', value: `${items.length}건` }];
+  if (expense > 0) detail.push({ label: '지출', value: wonKo(expense) });
+  if (income > 0) detail.push({ label: '수입', value: wonKo(income) });
+
+  return {
+    items,
+    reply: buildManyReply(items, ctx.state, ctx.now),
+    detail,
+    confidence,
+    engine,
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* Gemini 어댑터 (키가 있을 때만)                                        */

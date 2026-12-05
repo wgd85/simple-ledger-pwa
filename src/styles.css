@@ -202,6 +202,18 @@ input {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.hud-toggle {
+  padding: 0 12px;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.hud-toggle.on {
+  color: var(--mint);
+  border-color: rgba(124, 245, 180, 0.45);
+  background: rgba(124, 245, 180, 0.14);
+}
+
 /* ---------- 요약 카드 ---------- */
 
 .hero {
@@ -1107,6 +1119,206 @@ td.transfer {
   animation: pulse 1.2s infinite;
 }
 
+/* ---------- HUD 모드 (스마트 글래스) ---------- */
+
+.app.hud {
+  padding-bottom: 0;
+  background: #000;
+}
+
+.hud {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 16px 18px calc(16px + var(--safe-bottom));
+  background: radial-gradient(760px 420px at 50% -10%, rgba(124, 245, 180, 0.12), transparent 62%), #000;
+  color: #fff;
+}
+
+.hud-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(520px 320px at 82% 8%, rgba(124, 245, 180, 0.06), transparent 70%);
+}
+
+.hud-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hud-tag {
+  padding: 4px 9px;
+  border: 2px solid var(--mint);
+  border-radius: 7px;
+  color: var(--mint);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  line-height: 1.2;
+}
+
+.hud-date {
+  font-size: 12.5px;
+  color: #b6c0cb;
+  font-weight: 600;
+}
+
+.hud-exit {
+  margin-left: auto;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: transparent;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hud-exit:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.hud-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 2px;
+}
+
+.hud-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.hud-metric span {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #aeb8c3;
+}
+
+.hud-metric b {
+  font-size: clamp(40px, 11vw, 64px);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  word-break: break-all;
+}
+
+.hud-metric.accent b {
+  color: var(--mint);
+}
+
+.hud-metric.neg b {
+  color: #ff8a75;
+}
+
+.hud-line {
+  position: relative;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #dfe6ee;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.hud-composer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.hud-mic {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #9dffcb, #3fd39b);
+  color: #04150e;
+  cursor: pointer;
+  box-shadow: 0 0 0 6px rgba(124, 245, 180, 0.16), 0 14px 40px -10px rgba(124, 245, 180, 0.65);
+}
+
+.hud-mic.on {
+  background: linear-gradient(135deg, #ffb4a4, #ff6f61);
+  color: #2c0b06;
+  box-shadow: 0 0 0 6px rgba(255, 111, 97, 0.18), 0 14px 40px -10px rgba(255, 111, 97, 0.6);
+}
+
+.hud-mic .pulse {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 111, 97, 0.5);
+  animation: pulse 1.5s infinite;
+}
+
+.hud-input {
+  flex: 1;
+  min-width: 0;
+  height: 64px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+.hud-input::placeholder {
+  color: #96a1ac;
+}
+.hud-input:focus {
+  outline: none;
+  border-color: var(--mint);
+  box-shadow: 0 0 0 3px rgba(124, 245, 180, 0.18);
+}
+
+.hud-send {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+}
+.hud-send:hover {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+
+.hud-hint {
+  position: relative;
+  margin: -6px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: #8b96a2;
+}
+
 /* ---------- 애니메이션 ---------- */
 
 @keyframes rise {
@@ -1222,6 +1434,16 @@ td.transfer {
 }
 
 @media (max-width: 560px) {
+  /* 예시 칩이 화면 경계에서 잘리지 않도록 줄바꿈한다 */
+  .composer-examples {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    row-gap: 6px;
+    padding-bottom: 12px;
+  }
+  .app {
+    padding-bottom: calc(244px + var(--safe-bottom));
+  }
   .col-category,
   .col-account {
     display: none;
@@ -1272,8 +1494,16 @@ td.transfer {
   }
   .ghost-btn {
     height: 38px;
-    padding: 0 12px;
+    padding: 0 11px;
     font-size: 12px;
+  }
+  .hud-toggle {
+    padding: 0 9px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .topbar-actions {
+    gap: 6px;
   }
   .icon-btn {
     width: 38px;
@@ -1340,6 +1570,27 @@ td.transfer {
   .input {
     font-size: 14px;
   }
+  .hud {
+    gap: 12px;
+    padding: 12px 14px calc(12px + var(--safe-bottom));
+  }
+  .hud-metric b {
+    font-size: clamp(34px, 12vw, 46px);
+  }
+  .hud-mic {
+    width: 72px;
+    height: 72px;
+  }
+  .hud-input,
+  .hud-send {
+    height: 58px;
+  }
+  .hud-send {
+    width: 58px;
+  }
+  .hud-input {
+    font-size: 17px;
+  }
 }
 
 /* 가로로 긴 초소형 뷰포트(글래스) — 세로 공간이 극단적으로 좁을 때 */
@@ -1355,6 +1606,42 @@ td.transfer {
   }
   .topbar {
     padding: 8px 0 6px;
+  }
+  .hud {
+    gap: 8px;
+    padding: 10px 14px calc(10px + var(--safe-bottom));
+  }
+  .hud-main {
+    gap: 8px;
+    margin-top: 0;
+  }
+  .hud-metric {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 6px;
+  }
+  .hud-metric b {
+    font-size: clamp(24px, 6.4vh, 40px);
+  }
+  .hud-line,
+  .hud-hint {
+    display: none;
+  }
+  .hud-mic {
+    width: 64px;
+    height: 64px;
+  }
+  .hud-input,
+  .hud-send {
+    height: 56px;
+  }
+  .hud-input {
+    font-size: 16px;
+  }
+  .hud-send {
+    width: 56px;
   }
 }
 

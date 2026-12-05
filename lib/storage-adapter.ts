@@ -118,21 +118,27 @@ export class SupabaseAdapter implements StorageAdapter {
   }
 
   async load(): Promise<LedgerState | null> {
-    const res = await fetch(`${this.url.replace(/\/$/, '')}/rest/v1/${this.table}?id=eq.${this.id}&select=data`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) return null;
-    const rows = (await res.json()) as { data: unknown }[];
-    if (!Array.isArray(rows) || !rows.length) return null;
-    return normalizeState(rows[0].data);
+    try {
+      const res = await fetch(`${this.url.replace(/\/$/, '')}/rest/v1/${this.table}?id=eq.${this.id}&select=data`, {
+        headers: this.headers(),
+      });
+      if (!res.ok) return null;
+      const rows = (await res.json()) as { data: unknown }[];
+      if (!Array.isArray(rows) || !rows.length) return null;
+      return normalizeState(rows[0].data);
+    } catch {
+      // 오프라인·일시 장애 — 화면은 로컬 사본이나 빈 장부로 계속 뜬다.
+      return null;
+    }
   }
 
   async save(state: LedgerState): Promise<void> {
-    await fetch(`${this.url.replace(/\/$/, '')}/rest/v1/${this.table}`, {
+    const res = await fetch(`${this.url.replace(/\/$/, '')}/rest/v1/${this.table}`, {
       method: 'POST',
       headers: this.headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
       body: JSON.stringify([{ id: this.id, data: state, updated_at: new Date().toISOString() }]),
     });
+    if (!res.ok) throw new Error(`supabase save failed: ${res.status}`);
   }
 
   async clear(): Promise<void> {
@@ -219,12 +225,87 @@ export function storageEnv(): StorageEnv {
   }
 }
 
-export function createStorage(env: StorageEnv = storageEnv()): StorageAdapter {
+/**
+ * 저장 실패(오프라인 등)를 붙잡아 두는 큐.
+ * 기록은 메모리·로컬에 이미 반영되어 있고, 연결이 돌아오면 flush()가 원격 저장을 다시 시도한다.
+ */
+export class QueuedStorageAdapter implements StorageAdapter {
+  readonly name: string;
+  private pending: LedgerState | null = null;
+  private listeners = new Set<(state: 'idle' | 'pending') => void>();
+
+  constructor(private inner: StorageAdapter) {
+    this.name = `${inner.name}+queue`;
+  }
+
+  get queued(): boolean {
+    return this.pending !== null;
+  }
+
+  subscribe(listener: (state: 'idle' | 'pending') => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    const status = this.pending ? 'pending' : 'idle';
+    for (const listener of this.listeners) listener(status);
+  }
+
+  async load(): Promise<LedgerState | null> {
+    try {
+      const loaded = await this.inner.load();
+      return loaded ?? this.pending;
+    } catch {
+      return this.pending;
+    }
+  }
+
+  async save(state: LedgerState): Promise<void> {
+    try {
+      await this.inner.save(state);
+      if (this.pending) {
+        this.pending = null;
+        this.emit();
+      }
+    } catch {
+      const wasQueued = this.pending !== null;
+      this.pending = state;
+      if (!wasQueued) this.emit();
+    }
+  }
+
+  async flush(): Promise<boolean> {
+    if (!this.pending) return true;
+    const target = this.pending;
+    try {
+      await this.inner.save(target);
+      if (this.pending === target) {
+        this.pending = null;
+        this.emit();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async clear(): Promise<void> {
+    try {
+      await this.inner.clear();
+    } finally {
+      this.pending = null;
+      this.emit();
+    }
+  }
+}
+
+export function createStorage(env: StorageEnv = storageEnv()): QueuedStorageAdapter {
   if (env.backend === 'supabase' && env.supabaseUrl && env.supabaseAnonKey) {
-    return new SupabaseAdapter(env.supabaseUrl, env.supabaseAnonKey, env.ledgerId);
+    return new QueuedStorageAdapter(new SupabaseAdapter(env.supabaseUrl, env.supabaseAnonKey, env.ledgerId));
   }
   if (env.backend === 'firebase' && env.firebase) {
-    return new FirebaseAdapter(env.firebase, env.ledgerId || 'default');
+    return new QueuedStorageAdapter(new FirebaseAdapter(env.firebase, env.ledgerId || 'default'));
   }
-  return new LocalStorageAdapter();
+  return new QueuedStorageAdapter(new LocalStorageAdapter());
 }

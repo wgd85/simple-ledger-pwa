@@ -16,6 +16,7 @@ interface Props {
   thinking: boolean;
   input: string;
   voiceOn: boolean;
+  hudOn: boolean;
   speech: SpeechApi;
   showExamples: boolean;
   onInput: (value: string) => void;
@@ -23,6 +24,7 @@ interface Props {
   onChip: (value: string) => void;
   onVoice: (value: string) => void;
   onToggleVoice: () => void;
+  onToggleHud: () => void;
   onOpenExport: () => void;
 }
 
@@ -34,6 +36,7 @@ export function Dashboard({
   thinking,
   input,
   voiceOn,
+  hudOn,
   speech,
   showExamples,
   onInput,
@@ -41,6 +44,7 @@ export function Dashboard({
   onChip,
   onVoice,
   onToggleVoice,
+  onToggleHud,
   onOpenExport,
 }: Props) {
   const lastAiText = [...messages].reverse().find((m) => m.role === 'ai');
@@ -50,7 +54,14 @@ export function Dashboard({
       <div className="glow" aria-hidden="true" />
 
       <div className="shell">
-        <Header now={now} voiceOn={voiceOn} onToggleVoice={onToggleVoice} onOpenExport={onOpenExport} />
+        <Header
+          now={now}
+          voiceOn={voiceOn}
+          hudOn={hudOn}
+          onToggleVoice={onToggleVoice}
+          onToggleHud={onToggleHud}
+          onOpenExport={onOpenExport}
+        />
 
         <main className="content">
           <SummaryHero summary={summary} />

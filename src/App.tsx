@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dashboard } from './components/Dashboard';
+import { HudView } from './components/HudView';
 import { ExportModal } from './components/ExportModal';
 import type { ChatMessage } from './components/ChatPanel';
 import { useSpeech } from './hooks/useSpeech';
@@ -7,7 +8,8 @@ import { createStorage } from '../lib/storage-adapter';
 import { createSeedState } from '../lib/seed';
 import { createEmptyState, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
-import { parseLedgerText, parsedToTx } from '../lib/ai-parser';
+import { parsedToTx } from '../lib/ai-parser';
+import { interpretLedgerInput } from '../lib/ledger-commands';
 import { buildBriefing } from '../lib/insights';
 
 function greeting(state: LedgerState): ChatMessage {
@@ -63,6 +65,27 @@ export default function App() {
     if (state) void storage.save(state);
   }, [state, storage]);
 
+  // 오프라인 큐: 저장에 실패해도 화면 기록은 유지하고, 연결이 돌아오면 다시 저장한다.
+  useEffect(
+    () =>
+      storage.subscribe((status) => {
+        if (status === 'pending') setToast('오프라인이에요 · 연결되면 자동 저장할게요');
+      }),
+    [storage],
+  );
+
+  useEffect(() => {
+    const retry = () => void storage.flush();
+    const timer = setInterval(retry, 15_000);
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [storage]);
+
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 2600);
@@ -83,14 +106,33 @@ export default function App() {
       await new Promise((resolve) => setTimeout(resolve, 320));
 
       const at = new Date();
-      const result = parseLedgerText(text, { now: at, state: current });
-      if (result.tx) {
-        const tx = parsedToTx(result.tx, at, source);
-        const next: LedgerState = {
+      const result = interpretLedgerInput(text, { now: at, state: current });
+      let next = current;
+
+      if (result.action === 'record' && result.items.length) {
+        const txs = result.items.map((item) => parsedToTx(item, at, source));
+        next = {
           ...current,
-          transactions: [...current.transactions, tx],
+          transactions: [...current.transactions, ...txs],
           updatedAt: at.toISOString(),
         };
+      } else if (result.action === 'edit' && result.edits?.length) {
+        const after = new Map(result.edits.map((edit) => [edit.id, edit.after]));
+        next = {
+          ...current,
+          transactions: current.transactions.map((tx) => after.get(tx.id) ?? tx),
+          updatedAt: at.toISOString(),
+        };
+      } else if (result.action === 'delete' && result.deleted?.length) {
+        const removed = new Set(result.deleted.map((tx) => tx.id));
+        next = {
+          ...current,
+          transactions: current.transactions.filter((tx) => !removed.has(tx.id)),
+          updatedAt: at.toISOString(),
+        };
+      }
+
+      if (next !== current) {
         stateRef.current = next;
         setState(next);
       }
@@ -102,19 +144,23 @@ export default function App() {
           role: 'ai',
           text: result.reply,
           detail: result.detail,
+          chips: result.chips,
           ts: Date.now(),
         },
       ]);
       setThinking(false);
 
-      if (current.settings.voice) speech.speak(`${text}. ${result.reply}`);
+      if (current.settings.voice) {
+        const spoken = result.reply.length > 130 ? result.reply : `${text}. ${result.reply}`;
+        speech.speak(spoken);
+      }
     },
     [speech],
   );
 
   const handleChip = useCallback(
     (chip: string) => {
-      if (/\d/.test(chip)) void submit(chip);
+      if (/(\d|취소|삭제|지워|수정|바꿔|얼마|전체)/.test(chip)) void submit(chip);
       else setInput(chip);
     },
     [submit],
@@ -128,6 +174,13 @@ export default function App() {
       return { ...prev, settings: { ...prev.settings, voice } };
     });
   }, [speech]);
+
+  const toggleHud = useCallback(() => {
+    setState((prev) => {
+      if (!prev) return prev;
+      return { ...prev, settings: { ...prev.settings, hudMode: !prev.settings.hudMode } };
+    });
+  }, []);
 
   const reset = useCallback(
     (mode: 'seed' | 'empty') => {
@@ -154,6 +207,39 @@ export default function App() {
     );
   }
 
+  const toastNode = toast ? (
+    <div className="toast" role="status">
+      {toast}
+    </div>
+  ) : null;
+
+  if (state.settings.hudMode) {
+    return (
+      <>
+        <div className="app hud">
+          <HudView
+            now={now}
+            summary={summary}
+            messages={messages}
+            thinking={thinking}
+            input={input}
+            listening={speech.listening}
+            listeningText={speech.listeningText}
+            notice={speech.notice}
+            onInput={setInput}
+            onSubmit={submit}
+            onMic={() => {
+              if (speech.listening) speech.stop();
+              else speech.start((text) => void submit(text, 'voice'));
+            }}
+            onExit={toggleHud}
+          />
+        </div>
+        {toastNode}
+      </>
+    );
+  }
+
   return (
     <>
       <Dashboard
@@ -165,6 +251,7 @@ export default function App() {
         thinking={thinking}
         input={input}
         voiceOn={state.settings.voice}
+        hudOn={state.settings.hudMode}
         speech={speech}
         showExamples={showExamples}
         onInput={setInput}
@@ -172,6 +259,7 @@ export default function App() {
         onChip={handleChip}
         onVoice={(text) => void submit(text, 'voice')}
         onToggleVoice={toggleVoice}
+        onToggleHud={toggleHud}
         onOpenExport={() => setExportOpen(true)}
       />
 
@@ -183,11 +271,7 @@ export default function App() {
         onReset={reset}
       />
 
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
+      {toastNode}
     </>
   );
 }
