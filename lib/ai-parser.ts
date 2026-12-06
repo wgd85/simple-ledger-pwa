@@ -8,6 +8,7 @@ import type { Account, LedgerState, Tx, TxType } from './model';
 import { monthKey, toISODate } from './date-utils';
 import { computeSummary, summaryAfter } from './finance';
 import { wonKo, wonShort } from './format';
+import { josa } from './josa';
 import type {
   AccountCode,
   FlowType,
@@ -419,18 +420,25 @@ export function inferAccount(
   hits: AccountHit[],
   accounts: Account[],
   paymentMethod?: PaymentMethod,
+  rawText?: string,
 ): { account: string; toAccount?: string } {
   const firstCredit = accounts.find((a) => a.kind === 'credit')?.name ?? '국민카드';
   const firstBank = accounts.find((a) => a.kind === 'bank')?.name ?? '국민은행';
   const firstCash = accounts.find((a) => a.kind === 'cash')?.name ?? '현금';
 
   if (type === 'transfer') {
+    // 카드값·카드대금 결제는 통장에서 카드로 돈이 나가는 이체다.
+    // 카드만 언급되면 방향을 뒤집지 않고 통장 → 카드로 기록한다.
+    const cardBill = /(카드값|카드대금|카드\s*청구|결제대금)/.test(rawText ?? '');
     if (hits.length >= 2) return { account: hits[0].name, toAccount: hits[1].name };
     if (hits.length === 1) {
       const only = hits[0].name;
+      const onlyKind = accounts.find((a) => a.name === only)?.kind;
+      if (onlyKind === 'credit') return { account: firstBank, toAccount: only };
       const other = only === firstBank ? accounts.find((a) => a.kind === 'bank' && a.name !== only)?.name ?? firstCash : firstBank;
       return { account: only, toAccount: other };
     }
+    if (cardBill) return { account: firstBank, toAccount: firstCredit };
     return { account: firstBank, toAccount: accounts.find((a) => a.kind === 'bank' && a.name !== firstBank)?.name ?? firstCash };
   }
 
@@ -489,6 +497,8 @@ const STOPWORDS = new Set([
   '원', '어치', '개', '명', '잔', '인', '병', '봉지', '시', '분', '거', '것', '나', '내가',
   '주말', '평일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일',
   '승인', '입금', '출금', '거래', '알림', '잔액', '잔고', '누적', '사용액', '승인금액',
+  '지난주', '이번주', '저번주', '다음주', '지난달', '이번달', '저번달', '내일', '모레', '주중',
+  '중고', '판매',
 ]);
 
 const PARTICLE_RE = /(에서|에게서|한테서|에게|한테|으로|로|은|는|이|가|을|를|에|도|만|와|과|랑|께|부터|까지)$/u;
@@ -517,7 +527,7 @@ export function extractMerchant(
     .filter((t) => !/^[0-9.,:]+$/.test(t))
     .filter((t) => !STOPWORDS.has(t))
     .filter((t) => !excludedSet.has(t))
-    .filter((t) => !/(썼|샀|먹|마셨|결제|냈|보냈|이체|송금|들어왔|받았|나갔|지불|구입|구매|출금|질렀|했음|해써|씀|사서|사먹)/.test(t))
+    .filter((t) => !/(썼|샀|먹|마셨|결제|냈|보냈|이체|송금|들어왔|받았|받아|나갔|지불|구입|구매|출금|질렀|했음|해써|씀|사서|사먹|팔았|팔아|벌었|드렸|줬|줘|넣었|빠져나갔)/.test(t))
     .map(stripParticle)
     .filter((t) => t.length >= 1 && !STOPWORDS.has(t) && !excludedSet.has(t));
 
@@ -552,15 +562,22 @@ export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: D
     return note ? `${line}\n${note}` : line;
   }
   if (parsed.type === 'transfer') {
+    const toKind = state.accounts.find((a) => a.name === parsed.toAccount)?.kind;
+    if (parsed.toAccount && toKind === 'credit') {
+      const line = `${parsed.account} → ${parsed.toAccount} ${wonKo(parsed.amount)} 카드값으로 기록했어요. 통장 잔고는 ${wonShort(summary.totalBalance)}이에요.`;
+      return note ? `${line}\n${note}` : line;
+    }
     const line = `${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 잔고는 그대로 ${wonShort(summary.totalBalance)}예요.`;
     return note ? `${line}\n${note}` : line;
   }
   if (parsed.type === 'invest') {
-    const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${ACCOUNT_CODE_META[parsed.account_code].label}로 기록했어요. 지출 합계에서는 빼 두었어요. 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+    const label = ACCOUNT_CODE_META[parsed.account_code].label;
+    const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요. 지출 합계에서는 빼 두었어요. 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
     return note ? `${line}\n${note}` : line;
   }
   const taxNote = parsed.tax_tag ? ` ${taxTagLabel(parsed.tax_tag)} 표시도 해 두었어요.` : '';
-  const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${ACCOUNT_CODE_META[parsed.account_code].label}로 기록했어요.${taxNote} 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+  const label = ACCOUNT_CODE_META[parsed.account_code].label;
+  const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요.${taxNote} 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
   return note ? `${line}\n${note}` : line;
 }
 
@@ -616,7 +633,7 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     };
   }
 
-  const { account, toAccount } = inferAccount(type, hits, ctx.state.accounts, classification.payment_method);
+  const { account, toAccount } = inferAccount(type, hits, ctx.state.accounts, classification.payment_method, text);
   const merchant = extractMerchant(
     working,
     [{ start: amountMatch.start, end: amountMatch.end }],

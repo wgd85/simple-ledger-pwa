@@ -173,3 +173,43 @@ describe('한 줄 입력 분류', () => {
     expect(result.detail.map((d) => d.label)).toEqual(['분류', '통계', '세무', '수단', '날짜']);
   });
 });
+
+describe('구어체 인식·문장 품질', () => {
+  it('분류 이름 뒤 조사가 받침에 맞는다', () => {
+    expect(parseLedgerText('넷플릭스 1만7천원', ctx).reply).toContain('문화·교육·여행으로 기록했어요');
+    expect(parseLedgerText('적금 50만원 넣었어', ctx).reply).toContain('예·적금으로 기록했어요');
+    expect(parseLedgerText('커피 4,500원', ctx).reply).toContain('외식·카페로 기록했어요');
+  });
+
+  it('"용돈 받았어"는 지출이 아니라 수입이다', () => {
+    for (const text of ['용돈 5만원 받았어', '엄마한테 용돈 5만원 받았어']) {
+      const result = parseLedgerText(text, ctx);
+      expect(result.tx).toMatchObject({ type: 'income', flow_type: 'INCOME', amount: 50000 });
+    }
+    // 보내는 쪽은 그대로 가족 증여 지출
+    expect(parseLedgerText('엄마한테 용돈 5만원 보냈어', ctx).tx).toMatchObject({
+      type: 'expense',
+      account_code: 'EXP_TAX_GIFT_INT',
+    });
+  });
+
+  it('카드값 결제는 통장 → 카드 방향으로 잡히고 통장 잔고가 줄어든다', () => {
+    const result = parseLedgerText('카드값 52만원', ctx);
+    expect(result.tx).toMatchObject({
+      type: 'transfer',
+      amount: 520000,
+      account: '국민은행',
+      toAccount: '국민카드',
+    });
+    expect(result.reply).toContain('통장 잔고');
+    expect(result.reply).not.toContain('잔고는 그대로');
+  });
+
+  it('시간 표현은 상점명으로 남지 않는다', () => {
+    expect(parseLedgerText('지난주에 신발 12만원 샀어', ctx).tx).toMatchObject({
+      merchant: '신발',
+      amount: 120000,
+    });
+    expect(parseLedgerText('어제 저녁 치킨 2만 3천원', ctx).tx).toMatchObject({ merchant: '치킨' });
+  });
+});

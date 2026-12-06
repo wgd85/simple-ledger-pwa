@@ -256,7 +256,7 @@ const RE = {
   dividend: /(배당|분배금|이자|이자수익|예금이자)/,
   salary: /(월급|급여|봉급|상여|보너스|연봉|성과급|퇴직금)/,
   businessIncome: /(사업소득|매출|프리랜서|외주|용역|정산금|인세|강의료|원고료)/,
-  otherIncome: /(중고|당근|판매|부수입|지원금|수당|환급|환불|돌려받|캐시백|리워드|적립)/,
+  otherIncome: /(중고|당근|판매|부수입|지원금|수당|환급|환불|돌려받|캐시백|리워드|적립|받았|받아|입금|들어왔|벌었)/,
   transfer: /(이체|송금|옮겼|옮김|옮겨|이동|카드대금|카드값|결제대금|자동이체|내부이체|내\s*계좌|내\s*통장)/,
   grocery: /(장보|장\s*봤|식재료|전통시장|[가-힣A-Za-z0-9]{2,}시장|마트|슈퍼|반찬|정육|청과|야채|채소|코스트코|이마트|홈플러스|마켓컬리|쿠팡프레시|농수산|생필품)/,
   cafe: /(카페|커피|스타벅스|메가커피|투썸|빽다방|커피빈|아메리카노|라떼|베이커리|빵집|디저트)/,
@@ -336,8 +336,19 @@ export function classifyText(text: string, opts: ClassifyOptions = {}): Classifi
     };
   };
 
-  /* 1. 가족 간 용돈·증여 (지출로 잡되 '이체'와 구분) */
+  /* 1. 가족 간 용돈·증여 — 받은 쪽이면 수입, 보낸 쪽이면 지출 */
   if (RE.family.test(text) && RE.familyMoney.test(text)) {
+    const receiving = /(받았|받음|받아|입금|들어왔)/.test(text);
+    const giving = /(줬|줌|줘|드렸|드림|보냈|보내|이체|송금|준)/.test(text);
+    if (receiving && !giving) {
+      return build('INC_OTHER', {
+        kosis_code: 'INC_NON_CURRENT',
+        payment_method: 'BANK_TRANSFER',
+        tax_tag: 'TAX_GIFT_FAMILY',
+        category: '부수입',
+        confidence: 0.94,
+      });
+    }
     return build('EXP_TAX_GIFT_INT', {
       kosis_code: 'NC_TRANSFER',
       payment_method: 'BANK_TRANSFER',

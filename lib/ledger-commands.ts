@@ -18,6 +18,7 @@ import {
   parseLedgerTextMany,
 } from './ai-parser';
 import { addDays, startOfDay, toISODate } from './date-utils';
+import { josa } from './josa';
 import { computeSummary } from './finance';
 import { wonKo, wonShort } from './format';
 
@@ -193,7 +194,7 @@ function parseEditCommand(text: string, ctx: ParseContext): InterpretResult | nu
   }
 
   if (target.amount === newAmount) {
-    return askResult(`${target.merchant}은 이미 ${wonKo(newAmount)}으로 기록돼 있어요.`);
+    return askResult(`${target.merchant}${josa(target.merchant, '은')} 이미 ${wonKo(newAmount)}으로 기록돼 있어요.`);
   }
 
   const after: Tx = { ...target, amount: newAmount };
