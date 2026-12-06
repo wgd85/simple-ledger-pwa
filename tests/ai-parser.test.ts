@@ -205,6 +205,12 @@ describe('구어체 인식·문장 품질', () => {
     expect(result.reply).not.toContain('잔고는 그대로');
   });
 
+  it('"아아 두 잔 6천원"은 카페 지출로 잡힌다', () => {
+    const result = parseLedgerText('아아 두 잔 6천원', ctx);
+    expect(result.tx).toMatchObject({ type: 'expense', amount: 6000, account_code: 'EXP_DINING_CAFE' });
+    expect(result.reply).toContain('외식·카페로 기록했어요');
+  });
+
   it('시간 표현은 상점명으로 남지 않는다', () => {
     expect(parseLedgerText('지난주에 신발 12만원 샀어', ctx).tx).toMatchObject({
       merchant: '신발',
