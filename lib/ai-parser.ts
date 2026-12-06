@@ -623,9 +623,13 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
   const categoryInfo = inferCategory(working);
 
   if (!amountMatch) {
+    // "카드값 빠져나갔어"처럼 금액만 빠진 말은 무엇을 물어야 하는지 짚어 준다.
+    const cardBill = /(카드값|카드대금|결제대금)/.test(text);
     return {
       tx: null,
-      reply: '금액을 못 찾았어요. "치과에서 21,700원 썼어"처럼 금액을 붙여 주세요.',
+      reply: cardBill
+        ? '카드값이 얼마였는지 알려 주세요. 예: "카드값 52만원"'
+        : '금액을 못 찾았어요. "치과에서 21,700원 썼어"처럼 금액을 붙여 주세요.',
       detail: [{ label: '분류', value: `${FLOW_LABEL[classification.flow_type]} · ${ACCOUNT_CODE_META[classification.account_code].label}` }],
       confidence: 0.2,
       missing: ['amount'],
