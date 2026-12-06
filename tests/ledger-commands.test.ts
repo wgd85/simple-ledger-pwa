@@ -345,3 +345,18 @@ describe('오프라인 저장 큐', () => {
     expect(statuses).toEqual(['pending', 'idle']);
   });
 });
+
+describe('금액이 빠진 말', () => {
+  it('"카드값 빠져나갔어"는 금액을 짚어 묻는다(화면과 같은 경로)', () => {
+    const state = createEmptyState(new Date(2026, 11, 7, 10, 0, 0));
+    const result = interpretLedgerInput('카드값 빠져나갔어', { now: new Date(2026, 11, 7, 10, 0, 0), state });
+    expect(result.action).toBe('ask');
+    expect(result.reply).toContain('카드값이 얼마였는지');
+  });
+
+  it('금액이 없는 다른 말은 기존 안내를 유지한다', () => {
+    const state = createEmptyState(new Date(2026, 11, 7, 10, 0, 0));
+    const result = interpretLedgerInput('오늘 커피 마셨어', { now: new Date(2026, 11, 7, 10, 0, 0), state });
+    expect(result.reply).toContain('금액을 못 찾았어요');
+  });
+});

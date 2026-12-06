@@ -889,9 +889,12 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
   }
 
   if (!items.length) {
+    const cardBill = /(카드값|카드대금|결제대금)/.test(raw);
     return {
       items: [],
-      reply: '금액을 못 찾았어요. "커피 4,500원"처럼 금액을 붙여 주세요.',
+      reply: cardBill
+        ? '카드값이 얼마였는지 알려 주세요. 예: "카드값 52만원"'
+        : '금액을 못 찾았어요. "커피 4,500원"처럼 금액을 붙여 주세요.',
       detail: [],
       confidence: 0.2,
       engine,
