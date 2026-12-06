@@ -7,10 +7,12 @@ import {
   parseLedgerText,
   sinoToNumber,
 } from '../lib/ai-parser';
-import { createEmptyState } from '../lib/model';
+import { createEmptyState, DEFAULT_FIXED } from '../lib/model';
 
 const NOW = new Date(2026, 11, 5, 10, 30, 0); // 2026-12-05 (토)
 const state = createEmptyState(NOW, 0);
+// 고정지출 이름 연결을 보는 테스트라 기본 고정지출을 직접 넣는다.
+state.fixed = DEFAULT_FIXED.map((f) => ({ ...f }));
 const ctx = { now: NOW, state };
 
 const amountOf = (text: string) => extractAmount(normalizeText(text))?.amount;

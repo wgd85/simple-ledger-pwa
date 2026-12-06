@@ -214,7 +214,8 @@ export function createSeedState(now = new Date()): LedgerState {
     })),
     transactions: txs,
     fixed: DEFAULT_FIXED.map((f) => ({ ...f })),
-    settings: { ...DEFAULT_SETTINGS },
+    // 샘플 장부는 안전 여유 10만 원까지 포함해 '쓸 수 있는 돈'을 보여 준다.
+    settings: { ...DEFAULT_SETTINGS, safetyBuffer: 100000 },
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };

@@ -105,10 +105,21 @@ export const DEFAULT_FIXED: FixedExpense[] = [
 
 export const DEFAULT_SETTINGS: Settings = {
   payday: 25,
-  safetyBuffer: 100000,
+  /** 새 장부는 잔고가 0이므로 안전 여유도 0에서 시작한다(샘플 장부만 10만 원). */
+  safetyBuffer: 0,
   voice: true,
   hudMode: false,
 };
+
+/** 기본(샘플) 고정지출 항목인지 — id와 이름이 DEFAULT_FIXED와 같은 항목만 본다. */
+export function isSampleFixed(item: FixedExpense): boolean {
+  return DEFAULT_FIXED.some((base) => base.id === item.id && base.name === item.name);
+}
+
+/** 샘플 고정지출만 걷어내고, 사용자가 직접 추가한 항목은 그대로 남긴다. */
+export function withoutSampleFixed(fixed: FixedExpense[]): FixedExpense[] {
+  return fixed.filter((item) => !isSampleFixed(item));
+}
 
 export function uid(prefix = 'tx'): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -177,7 +188,8 @@ export function createEmptyState(now = new Date(), opening = 0): LedgerState {
     version: STATE_VERSION,
     accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a, opening: a.kind === 'credit' ? 0 : opening })),
     transactions: [],
-    fixed: DEFAULT_FIXED.map((f) => ({ ...f })),
+    // 빈 장부에는 지출 예정이 없다 — 샘플 고정지출을 복사하지 않는다.
+    fixed: [],
     settings: { ...DEFAULT_SETTINGS },
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),

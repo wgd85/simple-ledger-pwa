@@ -7,11 +7,12 @@
  *
  * 기록 자체는 ai-parser 의 규칙 파서가 맡고, 여기서는 명령 의도만 먼저 가려낸다.
  */
-import type { LedgerState, Tx, TxType } from './model';
+import type { Account, LedgerState, Tx, TxType } from './model';
 import type { ParseContext, ParseDetail, ParsedTransaction } from './ai-parser';
 import {
   convertSinoWords,
   extractAllAmounts,
+  extractAmount,
   inferCategory,
   normalizeText,
   parseLedgerTextMany,
@@ -20,12 +21,23 @@ import { addDays, startOfDay, toISODate } from './date-utils';
 import { computeSummary } from './finance';
 import { wonKo, wonShort } from './format';
 
-export type InterpretAction = 'record' | 'edit' | 'delete' | 'query' | 'ask';
+export type InterpretAction = 'record' | 'edit' | 'delete' | 'query' | 'ask' | 'balance';
 
 export interface EditPair {
   id: string;
   before: Tx;
   after: Tx;
+}
+
+export interface BalanceUpdate {
+  accountId: string;
+  account: string;
+  /** 바뀐 기간 시작 잔액 */
+  opening: number;
+  /** 설정 전 현재 잔고 */
+  previous: number;
+  /** 목표 잔고 */
+  balance: number;
 }
 
 export interface InterpretResult {
@@ -37,6 +49,7 @@ export interface InterpretResult {
   engine: string;
   edits?: EditPair[];
   deleted?: Tx[];
+  balances?: BalanceUpdate[];
   chips?: string[];
 }
 
@@ -202,6 +215,147 @@ function parseEditCommand(text: string, ctx: ParseContext): InterpretResult | nu
     confidence: 0.94,
     engine: 'local-ko-rules',
     edits: [{ id: target.id, before: target, after }],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 계좌 잔고 설정                                                      */
+/* ------------------------------------------------------------------ */
+
+/** "[계좌명] 잔고/잔액 [금액]" — 지금 잔고를 그 금액으로 맞추는 문장이다. */
+const BALANCE_WORD = /(잔고|잔액|잔여금)/;
+/** 조회 질문(얼마·알려줘 등)은 잔고 설정이 아니라 질의로 보낸다. */
+const BALANCE_ASK = /(얼마|몇|알려|궁금|어때|뭐야|뭔가|인가|일까|맞아|맞나)/;
+/** 카드·은행 알림 문자 속 '잔액'은 거래 기록으로 넘긴다. */
+const BALANCE_NOISE = /(승인|입금|출금|결제|거래|이체|송금|일시불|취소|충전|알림|사용|자동결제|잔액부족|내역)/;
+
+const BALANCE_ALIASES: Record<string, string[]> = {
+  국민은행: ['KB국민은행', 'KB국민', 'kb국민', '국민은행', '국민은행통장', '국민'],
+  카카오뱅크: ['카카오뱅크', '카카오 뱅크', '카뱅'],
+  현금: ['현금', '현찰', '지갑'],
+  국민카드: ['국민카드', 'KB국민카드', 'kb국민카드'],
+  신한카드: ['신한카드', '신한 카드', '신한'],
+};
+
+/** 문장에 나온 계좌 이름 중 가장 긴 표기를 고른다("국민카드"가 "국민"보다 우선). */
+function matchBalanceAccount(text: string, accounts: Account[]): Account | null {
+  let best: { account: Account; length: number } | null = null;
+  for (const account of accounts) {
+    const aliases = [account.name, ...(BALANCE_ALIASES[account.name] ?? [])];
+    for (const alias of aliases) {
+      if (!alias || !text.includes(alias)) continue;
+      if (!best || alias.length > best.length) best = { account, length: alias.length };
+    }
+  }
+  return best?.account ?? null;
+}
+
+/** 잔고 단어 뒤(없으면 앞)에 붙은 금액을 읽는다. "0원"도 잔고로 인정한다. */
+function readBalanceAmount(text: string): number | null {
+  const word = BALANCE_WORD.exec(text);
+  if (!word) return null;
+
+  const tail = text
+    .slice(word.index + word[0].length)
+    .replace(/^[\s:：은는이가를을]+/, '')
+    .replace(/^(?:으로|로)\s*/, '');
+  if (/^0\s*(?:원)?(?![\d,.])/.test(tail)) return 0;
+  const fromTail = extractAmount(convertSinoWords(tail));
+  if (fromTail) return fromTail.amount;
+
+  const head = text.slice(0, word.index).replace(/[\s:：은는이가를을]+$/, '');
+  const fromHead = extractAmount(convertSinoWords(head));
+  return fromHead ? fromHead.amount : null;
+}
+
+/** 계좌의 현재 잔고 — 기간 시작 잔액에 그동안의 입출금을 반영한다. */
+function currentBalanceOf(state: LedgerState, account: Account): number {
+  let balance = account.opening;
+  for (const tx of state.transactions) {
+    if (tx.type === 'transfer') {
+      if (tx.account === account.name) balance -= tx.amount;
+      if (tx.toAccount === account.name) balance += tx.amount;
+      continue;
+    }
+    if (tx.account !== account.name) continue;
+    balance += tx.type === 'income' ? tx.amount : -tx.amount;
+  }
+  return balance;
+}
+
+function parseBalanceCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  if (!BALANCE_WORD.test(text)) return null;
+  if (BALANCE_ASK.test(text)) return null;
+  if (BALANCE_NOISE.test(text)) return null;
+  // 카드·은행 알림처럼 금액이 여러 개인 문장은 거래 기록으로 넘긴다.
+  if (extractAllAmounts(convertSinoWords(text)).length > 1) return null;
+
+  const account = matchBalanceAccount(text, ctx.state.accounts);
+  const target = readBalanceAmount(text);
+
+  if (target === null) {
+    if (!account) {
+      // "잔고 맞추기"처럼 금액·계좌를 아직 말하지 않은 요청은 예시로 되묻는다.
+      if (/(맞추|맞춰|설정|입력|기록)/.test(text)) {
+        return askResult('어느 계좌 잔고를 얼마로 맞출까요? 예: "국민은행 잔고 100만원"', [
+          { label: '잔고', value: '계좌·금액 필요' },
+        ]);
+      }
+      return null;
+    }
+    // "국민은행 잔고는?" 같은 되묻는 질문은 잔고 설정이 아니라 질의로 보낸다.
+    if (/[?？]\s*$/.test(text)) return null;
+    return askResult(`잔고를 얼마로 맞출까요? 예: "${account.name} 잔고 100만원"`, [
+      { label: '잔고', value: '금액 필요' },
+    ]);
+  }
+  if (!account) {
+    const names = ctx.state.accounts.map((a) => a.name).join(' · ');
+    return askResult(`어느 계좌 잔고인지 알려 주세요(${names}). 예: "국민은행 잔고 100만원"`, [
+      { label: '잔고', value: '계좌 필요' },
+    ]);
+  }
+
+  const previous = currentBalanceOf(ctx.state, account);
+  if (previous === target) {
+    return {
+      action: 'balance',
+      items: [],
+      reply: `${account.name} 잔고는 이미 ${wonKo(target)}이에요. ${summaryTail(ctx.state, ctx.now)}`,
+      detail: [
+        { label: '계좌', value: account.name },
+        { label: '잔고', value: wonKo(target) },
+      ],
+      confidence: 0.9,
+      engine: 'local-ko-rules',
+      balances: [],
+      chips: ['지금 잔고 얼마야?'],
+    };
+  }
+
+  // 지금 잔고가 목표가 되도록 기간 시작 잔액을 역산한다.
+  const opening = account.opening + (target - previous);
+  const next: LedgerState = {
+    ...ctx.state,
+    accounts: ctx.state.accounts.map((item) => (item.id === account.id ? { ...item, opening } : item)),
+    updatedAt: ctx.now.toISOString(),
+  };
+  const summary = computeSummary(next, ctx.now);
+  const update: BalanceUpdate = { accountId: account.id, account: account.name, opening, previous, balance: target };
+
+  return {
+    action: 'balance',
+    items: [],
+    reply: `${account.name} 잔고를 ${wonKo(previous)}에서 ${wonKo(target)}으로 맞췄어요. ${summaryTail(next, ctx.now)}`,
+    detail: [
+      { label: '계좌', value: account.name },
+      { label: '잔고', value: `${wonKo(previous)} → ${wonKo(target)}` },
+      { label: '쓸 수 있는 돈', value: wonKo(summary.available) },
+    ],
+    confidence: 0.93,
+    engine: 'local-ko-rules',
+    balances: [update],
+    chips: ['지금 잔고 얼마야?'],
   };
 }
 
@@ -398,6 +552,9 @@ export function interpretLedgerInput(raw: string, ctx: ParseContext): InterpretR
 
   const deleted = parseDeleteCommand(text, ctx);
   if (deleted) return deleted;
+
+  const balanceSet = parseBalanceCommand(text, ctx);
+  if (balanceSet) return balanceSet;
 
   const edited = parseEditCommand(text, ctx);
   if (edited) return edited;

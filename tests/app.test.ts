@@ -3,7 +3,7 @@ import { createSeedState } from '../lib/seed';
 import { buildBriefing, pickQuestion, typicalSalary } from '../lib/insights';
 import { computeSummary } from '../lib/finance';
 import { normalizeState } from '../lib/storage-adapter';
-import { createEmptyState } from '../lib/model';
+import { createEmptyState, withoutSampleFixed, DEFAULT_FIXED } from '../lib/model';
 
 const NOW = new Date(2026, 11, 5, 10, 0, 0);
 
@@ -56,6 +56,34 @@ describe('AI 브리핑', () => {
     const question = pickQuestion(salaryState, summary, payday);
     expect(question?.question).toContain('월급날');
     expect(typicalSalary(salaryState)).toBe(3200000);
+  });
+});
+
+describe('전체 초기화', () => {
+  it('빈 장부에는 샘플 고정지출이 남지 않고 쓸 수 있는 돈이 0원이다', () => {
+    const state = createEmptyState(NOW);
+    expect(state.fixed).toEqual([]);
+    expect(state.settings.safetyBuffer).toBe(0);
+
+    const summary = computeSummary(state, NOW);
+    expect(summary.totalBalance).toBe(0);
+    expect(summary.remainingFixedTotal).toBe(0);
+    expect(summary.available).toBe(0);
+  });
+
+  it('샘플 비우기는 샘플 고정지출만 걷어내고 직접 추가한 항목은 남긴다', () => {
+    const state = createSeedState(NOW);
+    const custom = { id: 'custom-fixed', name: '반려동물 보험', amount: 32000, dayOfMonth: 8, account: '국민은행', category: '보험' };
+    state.fixed = [...state.fixed, custom];
+
+    const kept = withoutSampleFixed(state.fixed);
+    expect(kept).toEqual([custom]);
+    // 기본 항목 5개는 모두 샘플로 본다
+    expect(state.fixed.filter((item) => DEFAULT_FIXED.some((base) => base.id === item.id))).toHaveLength(5);
+  });
+
+  it('샘플 장부는 안전 여유 10만 원을 유지한다', () => {
+    expect(createSeedState(NOW).settings.safetyBuffer).toBe(100000);
   });
 });
 

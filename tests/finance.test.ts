@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeBalances, computeSummary, filterByRange, resolveRange, summarize } from '../lib/finance';
-import { createEmptyState, type Tx } from '../lib/model';
+import { createEmptyState, DEFAULT_FIXED, type Tx } from '../lib/model';
 
 const NOW = new Date(2026, 11, 5, 10, 0, 0); // 2026-12-05
 
@@ -38,6 +38,9 @@ function makeTx(partial: Partial<Tx> & Pick<Tx, 'type' | 'amount' | 'date'>): Tx
 
 function baseState() {
   const state = createEmptyState(NOW, 0);
+  // 빈 장부는 고정지출이 없으므로, 고정지출 계산을 보는 테스트는 기본 항목을 직접 넣는다.
+  state.fixed = DEFAULT_FIXED.map((f) => ({ ...f }));
+  state.settings = { ...state.settings, safetyBuffer: 100000 };
   state.accounts = state.accounts.map((a) => ({ ...a, opening: a.kind === 'credit' ? 0 : 1000000 }));
   state.transactions = [
     makeTx({ type: 'income', amount: 3000000, account: '국민은행', date: '2026-12-01', category: '급여' }),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyState, type Tx } from '../lib/model';
 import { interpretLedgerInput } from '../lib/ledger-commands';
-import { computeSummary } from '../lib/finance';
+import { computeBalances, computeSummary } from '../lib/finance';
 import { hudLine, hudMetrics } from '../lib/hud';
 import { QueuedStorageAdapter, type StorageAdapter } from '../lib/storage-adapter';
 
@@ -192,6 +192,105 @@ describe('자연어 지출 질의', () => {
     expect(result.action).toBe('query');
     expect(result.reply).toContain('총 잔고');
     expect(result.reply).toContain(summary.totalBalance.toLocaleString('ko-KR'));
+  });
+});
+
+describe('계좌 잔고 설정', () => {
+  /** App이 결과를 장부에 반영하는 방식 그대로 기간 시작 잔액을 바꿔 본다. */
+  function applyBalances(state: ReturnType<typeof baseState>, balances: NonNullable<ReturnType<typeof interpretLedgerInput>['balances']>) {
+    const openings = new Map(balances.map((item) => [item.accountId, item.opening]));
+    return {
+      ...state,
+      accounts: state.accounts.map((item) =>
+        openings.has(item.id) ? { ...item, opening: openings.get(item.id) as number } : item,
+      ),
+    };
+  }
+
+  it('"국민은행 잔고 100만원"은 그 계좌 잔고를 100만원으로 맞췄다', () => {
+    const state = createEmptyState(NOW);
+    state.transactions = [
+      tx({ type: 'expense', amount: 250000, account: '국민은행', date: '2026-12-03', createdAt: '2026-12-03T10:00:00.000Z' }),
+    ];
+    expect(computeBalances(state)['국민은행']).toBe(-250000);
+
+    const result = interpretLedgerInput('국민은행 잔고 100만원', { now: NOW, state });
+    expect(result.action).toBe('balance');
+    expect(result.balances).toHaveLength(1);
+    expect(result.balances?.[0]).toMatchObject({ account: '국민은행', balance: 1000000 });
+    expect(result.items).toHaveLength(0);
+
+    const next = applyBalances(state, result.balances ?? []);
+    expect(computeBalances(next)['국민은행']).toBe(1000000);
+    expect(result.reply).toContain('1,000,000원');
+  });
+
+  it('"카카오뱅크 잔액 50만원"도 금액을 놓치지 않는다', () => {
+    const result = interpretLedgerInput('카카오뱅크 잔액 50만원', ctxOf());
+    expect(result.action).toBe('balance');
+    expect(result.reply).not.toContain('금액을 못 찾았어요');
+    const next = applyBalances(baseState(), result.balances ?? []);
+    expect(computeBalances(next)['카카오뱅크']).toBe(500000);
+  });
+
+  it('현금·카드 계좌도 잔고를 맞춘다 (0원 포함)', () => {
+    const cash = interpretLedgerInput('현금 잔고 10만원', ctxOf());
+    expect(cash.action).toBe('balance');
+    expect(computeBalances(applyBalances(baseState(), cash.balances ?? []))['현금']).toBe(100000);
+
+    const card = interpretLedgerInput('신한카드 잔액 0원', ctxOf());
+    expect(card.action).toBe('balance');
+    expect(card.balances?.[0]).toMatchObject({ account: '신한카드', balance: 0 });
+    // 신한카드 지출 12,000원이 있었으니 시작 잔액을 12,000원으로 역산한다.
+    expect(card.balances?.[0].opening).toBe(12000);
+  });
+
+  it('같은 계좌에 두 번 넣어도 잔고는 목표값 그대로다', () => {
+    const state = createEmptyState(NOW);
+    const first = interpretLedgerInput('국민은행 잔고 100만원', { now: NOW, state });
+    const applied = applyBalances(state, first.balances ?? []);
+    expect(computeBalances(applied)['국민은행']).toBe(1000000);
+
+    const second = interpretLedgerInput('국민은행 잔고 100만원', { now: NOW, state: applied });
+    expect(second.action).toBe('balance');
+    expect(second.balances).toEqual([]);
+    expect(second.reply).toContain('이미');
+  });
+
+  it('"100만원으로 바꿔"도 기록 수정이 아니라 잔고 설정이다', () => {
+    const result = interpretLedgerInput('국민은행 잔고 100만원으로 바꿔', ctxOf());
+    expect(result.action).toBe('balance');
+    expect(result.edits).toBeUndefined();
+  });
+
+  it('계좌가 없으면 잔고를 아무 데나 넣지 않고 되묻는다', () => {
+    const result = interpretLedgerInput('잔고 100만원', ctxOf());
+    expect(result.action).toBe('ask');
+    expect(result.items).toHaveLength(0);
+    expect(result.reply).toContain('어느 계좌');
+  });
+
+  it('"잔고 맞추기"처럼 계좌·금액이 없으면 예시로 안내한다', () => {
+    const result = interpretLedgerInput('잔고 맞추기', ctxOf());
+    expect(result.action).toBe('ask');
+    expect(result.reply).toContain('국민은행 잔고 100만원');
+  });
+
+  it('잔고 질문은 여전히 질의로 답한다', () => {
+    expect(interpretLedgerInput('지금 잔고 얼마야?', ctxOf()).action).toBe('query');
+    expect(interpretLedgerInput('국민은행 잔고 알려줘', ctxOf()).action).toBe('query');
+    expect(interpretLedgerInput('국민은행 잔고는?', ctxOf()).action).toBe('query');
+    expect(interpretLedgerInput('이번 달 잔고 얼마야?', ctxOf()).action).toBe('query');
+  });
+
+  it('카드·은행 알림 속 잔액은 잔고 설정이 아니라 거래로 남는다', () => {
+    const sms = [
+      '[국민카드] 12/05 09:12 스타벅스 5,600원 승인 잔액 1,200,000원',
+      '[카카오뱅크] 12/05 09:00 급여 3,200,000원 입금 잔액 5,000,000원',
+    ].join('\n');
+    const result = interpretLedgerInput(sms, ctxOf());
+    expect(result.action).toBe('record');
+    expect(result.items.map((item) => item.amount)).toEqual([5600, 3200000]);
   });
 });
 

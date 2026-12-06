@@ -9,7 +9,7 @@ import type { CloudStatus } from './components/AuthPanel';
 import { createStorage, normalizeState } from '../lib/storage-adapter';
 import { pullLedger, pushLedger } from '../lib/account-api';
 import { createSeedState } from '../lib/seed';
-import { createEmptyState, uid, type FixedExpense, type LedgerState, type Tx } from '../lib/model';
+import { createEmptyState, uid, withoutSampleFixed, type FixedExpense, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
 import { parsedToTx } from '../lib/ai-parser';
 import { interpretLedgerInput } from '../lib/ledger-commands';
@@ -246,6 +246,16 @@ export default function App() {
           transactions: current.transactions.filter((tx) => !removed.has(tx.id)),
           updatedAt: at.toISOString(),
         };
+      } else if (result.action === 'balance' && result.balances?.length) {
+        // "국민은행 잔고 100만원" — 지금 잔고가 그 금액이 되도록 기간 시작 잔액을 역산해 둔다.
+        const openings = new Map(result.balances.map((item) => [item.accountId, item.opening]));
+        next = {
+          ...current,
+          accounts: current.accounts.map((item) =>
+            openings.has(item.id) ? { ...item, opening: openings.get(item.id) as number } : item,
+          ),
+          updatedAt: at.toISOString(),
+        };
       }
 
       if (next !== current) {
@@ -328,7 +338,9 @@ export default function App() {
     const current = stateRef.current;
     if (!current) return;
     const own = current.transactions.filter((tx) => tx.source !== 'sample');
-    const next: LedgerState = { ...current, transactions: own, updatedAt: new Date().toISOString() };
+    // 샘플 고정지출은 함께 걷어내고, 직접 추가한 고정지출은 그대로 둔다.
+    const fixed = withoutSampleFixed(current.fixed);
+    const next: LedgerState = { ...current, transactions: own, fixed, updatedAt: new Date().toISOString() };
     adopt(next);
     setToast(own.length ? '샘플을 지웠어요 · 내 기록은 그대로예요' : '샘플을 지우고 빈 장부로 시작해요');
     setExportOpen(false);

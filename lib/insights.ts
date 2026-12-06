@@ -92,8 +92,8 @@ export function buildBriefing(state: LedgerState, now = new Date()): Briefing {
   if (!state.transactions.length) {
     return {
       text: '안녕하세요, 마스터. 오늘 쓴 돈을 한 줄로 말해 주세요. 나머지는 제가 분류해서 정리할게요.',
-      question: '지금 잔고부터 알려줘도 좋아요. 예: "국민은행 120만 원 들어왔어"',
-      chips: ['치과에서 21,700원 썼어', '오늘 월급 100만 원 들어왔어', '스타벅스 6,500원'],
+      question: '지금 잔고부터 알려줘도 좋아요. 예: "국민은행 잔고 120만원"',
+      chips: ['국민은행 잔고 120만원', '치과에서 21,700원 썼어', '오늘 월급 100만 원 들어왔어'],
     };
   }
 
