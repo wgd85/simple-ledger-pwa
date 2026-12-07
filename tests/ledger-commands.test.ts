@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyState, type Tx } from '../lib/model';
 import { interpretLedgerInput } from '../lib/ledger-commands';
+import { mapAiResponseToInterpretResult } from '../lib/omni-client';
 import { computeBalances, computeSummary } from '../lib/finance';
 import { hudLine, hudMetrics } from '../lib/hud';
 import { QueuedStorageAdapter, type StorageAdapter } from '../lib/storage-adapter';
@@ -358,5 +359,68 @@ describe('금액이 빠진 말', () => {
     const state = createEmptyState(new Date(2026, 11, 7, 10, 0, 0));
     const result = interpretLedgerInput('오늘 커피 마셨어', { now: new Date(2026, 11, 7, 10, 0, 0), state });
     expect(result.reply).toContain('금액을 못 찾았어요');
+  });
+});
+
+describe('새 계좌 잔고 입력과 오타 보정', () => {
+  it('등록되지 않은 토스뱅크·농협 잔고 0000원 및 "윈" 오타를 새 계좌로 맞춘다', () => {
+    const now = new Date(2026, 11, 8, 8, 0, 0);
+    const state = createEmptyState(now);
+
+    const r1 = interpretLedgerInput('토스뱅크 잔고 0000원', { now, state });
+    expect(r1.action).toBe('balance');
+    expect(r1.balances?.[0]?.account).toBe('토스뱅크');
+    expect(r1.balances?.[0]?.balance).toBe(0);
+    expect(r1.balances?.[0]?.created?.kind).toBe('bank');
+
+    const r2 = interpretLedgerInput('농협 잔고 0000윈', { now, state });
+    expect(r2.action).toBe('balance');
+    expect(r2.balances?.[0]?.account).toBe('농협은행');
+    expect(r2.balances?.[0]?.balance).toBe(0);
+
+    const r3 = interpretLedgerInput('농협은행 잔고 50만원', { now, state });
+    expect(r3.action).toBe('balance');
+    expect(r3.balances?.[0]?.account).toBe('농협은행');
+    expect(r3.balances?.[0]?.balance).toBe(500000);
+  });
+
+  it('OmniRoute AI 응답을 잔고/거래 결과로 매핑한다', () => {
+    const now = new Date(2026, 11, 8, 8, 0, 0);
+    const state = createEmptyState(now);
+
+    const bal = mapAiResponseToInterpretResult(
+      { action: 'balance', account: '토스뱅크', balance: 350000 },
+      state,
+      now,
+    );
+    expect(bal?.action).toBe('balance');
+    expect(bal?.balances?.[0]?.created?.name).toBe('토스뱅크');
+    expect(bal?.balances?.[0]?.balance).toBe(350000);
+
+    const rec = mapAiResponseToInterpretResult(
+      {
+        action: 'record',
+        transactions: [
+          {
+            date: '2026-12-08',
+            merchant_or_desc: '스타벅스 아아',
+            amount: 4500,
+            flow_type: 'EXPENSE',
+            account_code: 'EXP_DINING_CAFE',
+            kosis_code: 'C11',
+            payment_method: 'CREDIT_CARD',
+            owner_type: 'PERSONAL',
+            tax_tag: null,
+            confidence: 0.95,
+          },
+        ],
+      },
+      state,
+      now,
+    );
+    expect(rec?.action).toBe('record');
+    expect(rec?.items[0]?.category).toBe('식비');
+    expect(rec?.items[0]?.account_code).toBe('EXP_DINING_CAFE');
+    expect(rec?.items[0]?.amount).toBe(4500);
   });
 });

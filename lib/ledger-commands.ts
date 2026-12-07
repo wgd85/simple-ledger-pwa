@@ -39,6 +39,8 @@ export interface BalanceUpdate {
   previous: number;
   /** 목표 잔고 */
   balance: number;
+  /** 없는 계좌를 새로 만들었을 때 */
+  created?: Account;
 }
 
 export interface InterpretResult {
@@ -233,10 +235,45 @@ const BALANCE_NOISE = /(승인|입금|출금|결제|거래|이체|송금|일시�
 const BALANCE_ALIASES: Record<string, string[]> = {
   국민은행: ['KB국민은행', 'KB국민', 'kb국민', '국민은행', '국민은행통장', '국민'],
   카카오뱅크: ['카카오뱅크', '카카오 뱅크', '카뱅'],
+  토스뱅크: ['토스뱅크', '토스 뱅크', '토뱅'],
+  농협은행: ['NH농협은행', 'NH농협', 'nh농협', '농협은행', '농협중앙회', '농협'],
+  신한은행: ['신한은행', '신한 뱅크', '쏠뱅크'],
+  하나은행: ['KEB하나은행', 'KEB하나', '하나은행'],
+  우리은행: ['우리은행', '우리 뱅크'],
+  기업은행: ['IBK기업은행', 'IBK기업', '기업은행', 'IBK'],
+  케이뱅크: ['케이뱅크', 'K뱅크', 'k뱅크'],
+  새마을금고: ['새마을금고', 'MG새마을금고', '새마을'],
+  신협: ['신협', '신협은행'],
+  우체국: ['우체국', '우체국예금', '우체국은행'],
+  수협은행: ['수협은행', '수협'],
+  SC제일은행: ['SC제일은행', 'sc제일은행', '제일은행'],
+  씨티은행: ['씨티은행', '한국씨티은행'],
+  iM뱅크: ['iM뱅크', '대구은행', 'DGB대구은행'],
+  부산은행: ['부산은행', 'BNK부산은행'],
+  경남은행: ['경남은행', 'BNK경남은행'],
+  광주은행: ['광주은행'],
+  전북은행: ['전북은행'],
+  제주은행: ['제주은행'],
+  토스: ['토스머니', '토스페이', '토스'],
+  네이버페이: ['네이버페이', '네페'],
+  카카오페이: ['카카오페이', '카페'],
   현금: ['현금', '현찰', '지갑'],
   국민카드: ['국민카드', 'KB국민카드', 'kb국민카드'],
   신한카드: ['신한카드', '신한 카드', '신한'],
+  삼성카드: ['삼성카드', '삼성 카드'],
+  현대카드: ['현대카드', '현대 카드'],
+  롯데카드: ['롯데카드', '롯데 카드'],
+  하나카드: ['하나카드', '하나 카드'],
+  우리카드: ['우리카드', '우리 카드'],
+  비씨카드: ['비씨카드', 'BC카드', 'bc카드'],
+  농협카드: ['농협카드', 'NH농협카드', 'NH카드', 'nh카드'],
+  토스카드: ['토스카드', '토스뱅크카드'],
 };
+
+const CREDIT_NAMES = new Set([
+  '국민카드', '신한카드', '삼성카드', '현대카드', '롯데카드',
+  '하나카드', '우리카드', '비씨카드', '농협카드', '토스카드',
+]);
 
 /** 문장에 나온 계좌 이름 중 가장 긴 표기를 고른다("국민카드"가 "국민"보다 우선). */
 function matchBalanceAccount(text: string, accounts: Account[]): Account | null {
@@ -251,7 +288,45 @@ function matchBalanceAccount(text: string, accounts: Account[]): Account | null 
   return best?.account ?? null;
 }
 
-/** 잔고 단어 뒤(없으면 앞)에 붙은 금액을 읽는다. "0원"도 잔고로 인정한다. */
+/** 기존 계좌에 없을 때 알려진 은행/카드 이름이나 "OO은행/카드 잔고"에서 새 계좌를 만든다. */
+function inferNewAccountForBalance(text: string, accounts: Account[], now: Date): Account | null {
+  const existing = new Set(accounts.map((a) => a.name));
+  let best: { name: string; length: number } | null = null;
+  for (const [canonical, aliases] of Object.entries(BALANCE_ALIASES)) {
+    if (existing.has(canonical)) continue;
+    for (const alias of aliases) {
+      if (!text.includes(alias)) continue;
+      if (!best || alias.length > best.length) best = { name: canonical, length: alias.length };
+    }
+  }
+  let name = best?.name ?? '';
+  if (!name) {
+    const word = BALANCE_WORD.exec(text);
+    if (word) {
+      const head = text.slice(0, word.index).trim();
+      const tokens = head.split(/\s+/).filter(Boolean);
+      const last = tokens.length ? stripParticle(tokens[tokens.length - 1]) : '';
+      if (/^[가-힣A-Za-z0-9]{2,14}(?:은행|뱅크|카드|페이|금고|저축|증권|통장|계좌)$/.test(last)) {
+        name = last;
+      }
+    }
+  }
+  if (!name || existing.has(name)) return null;
+  const kind: Account['kind'] =
+    CREDIT_NAMES.has(name) || name.endsWith('카드')
+      ? 'credit'
+      : name === '현금'
+        ? 'cash'
+        : 'bank';
+  return {
+    id: `acc-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    kind,
+    opening: 0,
+  };
+}
+
+/** 잔고 단어 뒤(없으면 앞)에 붙은 금액을 읽는다. "0원"·"0000원"도 잔고로 인정한다. */
 function readBalanceAmount(text: string): number | null {
   const word = BALANCE_WORD.exec(text);
   if (!word) return null;
@@ -260,7 +335,7 @@ function readBalanceAmount(text: string): number | null {
     .slice(word.index + word[0].length)
     .replace(/^[\s:：은는이가를을]+/, '')
     .replace(/^(?:으로|로)\s*/, '');
-  if (/^0\s*(?:원)?(?![\d,.])/.test(tail)) return 0;
+  if (/^0+(?:\s*원)?(?![\d,.])/.test(tail)) return 0;
   const fromTail = extractAmount(convertSinoWords(tail));
   if (fromTail) return fromTail.amount;
 
@@ -291,7 +366,9 @@ function parseBalanceCommand(text: string, ctx: ParseContext): InterpretResult |
   // 카드·은행 알림처럼 금액이 여러 개인 문장은 거래 기록으로 넘긴다.
   if (extractAllAmounts(convertSinoWords(text)).length > 1) return null;
 
-  const account = matchBalanceAccount(text, ctx.state.accounts);
+  const matched = matchBalanceAccount(text, ctx.state.accounts);
+  const created = matched ? null : inferNewAccountForBalance(text, ctx.state.accounts, ctx.now);
+  const account = matched ?? created;
   const target = readBalanceAmount(text);
 
   if (target === null) {
@@ -312,13 +389,13 @@ function parseBalanceCommand(text: string, ctx: ParseContext): InterpretResult |
   }
   if (!account) {
     const names = ctx.state.accounts.map((a) => a.name).join(' · ');
-    return askResult(`어느 계좌 잔고인지 알려 주세요(${names}). 예: "국민은행 잔고 100만원"`, [
+    return askResult(`어느 계좌 잔고인지 알려 주세요(${names}). 예: "토스뱅크 잔고 50만원"`, [
       { label: '잔고', value: '계좌 필요' },
     ]);
   }
 
-  const previous = currentBalanceOf(ctx.state, account);
-  if (previous === target) {
+  const previous = created ? 0 : currentBalanceOf(ctx.state, account);
+  if (!created && previous === target) {
     return {
       action: 'balance',
       items: [],
@@ -336,21 +413,36 @@ function parseBalanceCommand(text: string, ctx: ParseContext): InterpretResult |
 
   // 지금 잔고가 목표가 되도록 기간 시작 잔액을 역산한다.
   const opening = account.opening + (target - previous);
+  const finalAccount: Account = created ? { ...created, opening } : { ...account, opening };
+  const nextAccounts = created
+    ? [...ctx.state.accounts, finalAccount]
+    : ctx.state.accounts.map((item) => (item.id === account.id ? finalAccount : item));
   const next: LedgerState = {
     ...ctx.state,
-    accounts: ctx.state.accounts.map((item) => (item.id === account.id ? { ...item, opening } : item)),
+    accounts: nextAccounts,
     updatedAt: ctx.now.toISOString(),
   };
   const summary = computeSummary(next, ctx.now);
-  const update: BalanceUpdate = { accountId: account.id, account: account.name, opening, previous, balance: target };
+  const update: BalanceUpdate = {
+    accountId: finalAccount.id,
+    account: finalAccount.name,
+    opening,
+    previous,
+    balance: target,
+    ...(created ? { created: finalAccount } : {}),
+  };
+
+  const reply = created
+    ? `${finalAccount.name} 계좌를 추가하고 잔고를 ${wonKo(target)}으로 맞췄어요. ${summaryTail(next, ctx.now)}`
+    : `${finalAccount.name} 잔고를 ${wonKo(previous)}에서 ${wonKo(target)}으로 맞췄어요. ${summaryTail(next, ctx.now)}`;
 
   return {
     action: 'balance',
     items: [],
-    reply: `${account.name} 잔고를 ${wonKo(previous)}에서 ${wonKo(target)}으로 맞췄어요. ${summaryTail(next, ctx.now)}`,
+    reply,
     detail: [
-      { label: '계좌', value: account.name },
-      { label: '잔고', value: `${wonKo(previous)} → ${wonKo(target)}` },
+      { label: created ? '새 계좌' : '계좌', value: finalAccount.name },
+      { label: '잔고', value: created ? wonKo(target) : `${wonKo(previous)} → ${wonKo(target)}` },
       { label: '쓸 수 있는 돈', value: wonKo(summary.available) },
     ],
     confidence: 0.93,

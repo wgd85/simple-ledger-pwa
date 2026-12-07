@@ -13,6 +13,7 @@ import { createEmptyState, uid, withoutSampleFixed, type FixedExpense, type Ledg
 import { computeSummary, sortTransactions } from '../lib/finance';
 import { parsedToTx } from '../lib/ai-parser';
 import { interpretLedgerInput } from '../lib/ledger-commands';
+import { tryOmniAiParse } from '../lib/omni-client';
 import { buildBriefing } from '../lib/insights';
 
 function greeting(state: LedgerState): ChatMessage {
@@ -222,7 +223,16 @@ export default function App() {
       await new Promise((resolve) => setTimeout(resolve, 320));
 
       const at = new Date();
-      const result = interpretLedgerInput(text, { now: at, state: current });
+      let result = interpretLedgerInput(text, { now: at, state: current });
+      if (
+        result.action === 'ask' ||
+        (result.action === 'record' && result.items.some((item) => item.confidence < 0.75 || item.category === '기타'))
+      ) {
+        const aiResult = await tryOmniAiParse(text, current, at);
+        if (aiResult && (aiResult.action !== 'ask' || result.action === 'ask')) {
+          result = aiResult;
+        }
+      }
       let next = current;
 
       if (result.action === 'record' && result.items.length) {
@@ -247,13 +257,17 @@ export default function App() {
           updatedAt: at.toISOString(),
         };
       } else if (result.action === 'balance' && result.balances?.length) {
-        // "국민은행 잔고 100만원" — 지금 잔고가 그 금액이 되도록 기간 시작 잔액을 역산해 둔다.
+        // "국민은행 잔고 100만원" — 지금 잔고가 그 금액이 되도록 기간 시작 잔액을 역산하고, 새 계좌는 추가한다.
         const openings = new Map(result.balances.map((item) => [item.accountId, item.opening]));
+        const created = result.balances.map((item) => item.created).filter((a): a is NonNullable<typeof a> => Boolean(a));
         next = {
           ...current,
-          accounts: current.accounts.map((item) =>
-            openings.has(item.id) ? { ...item, opening: openings.get(item.id) as number } : item,
-          ),
+          accounts: [
+            ...current.accounts.map((item) =>
+              openings.has(item.id) ? { ...item, opening: openings.get(item.id) as number } : item,
+            ),
+            ...created,
+          ],
           updatedAt: at.toISOString(),
         };
       }

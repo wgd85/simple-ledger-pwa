@@ -94,6 +94,7 @@ export function normalizeText(input: string): string {
   return input
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/[￦₩]/g, '원')
+    .replace(/([0-9만천백십억])\s*윈(?![가-힣a-zA-Z0-9])/g, '$1원')
     .replace(/[\u00a0\u200b]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
