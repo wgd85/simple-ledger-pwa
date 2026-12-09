@@ -37,6 +37,12 @@ export async function handleLedger(input: { method: string; body: Record<string,
     }
 
     if (input.method === 'PUT') {
+      // 화면이 들고 있는 장부의 주인을 함께 받는다. 다른 탭에서 다른 계정으로 로그인하면
+      // 쿠키는 바뀌었는데 이 탭의 장부는 앞사람 것이라, 그대로 쓰면 남의 장부를 덮어쓴다.
+      const claimed = (input.body as Record<string, unknown> | undefined)?.userId;
+      if (typeof claimed === 'string' && claimed && claimed !== session.sub) {
+        return fail(409, 'user_mismatch', '로그인한 계정과 이 화면의 장부가 달라요. 새로고침해 주세요.');
+      }
       const ledger = asLedger(input.body?.ledger);
       if (!ledger) return fail(400, 'invalid_ledger', '장부 형식을 읽지 못했어요.');
       const serialized = JSON.stringify(ledger);

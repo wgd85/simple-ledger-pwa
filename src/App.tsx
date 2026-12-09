@@ -158,7 +158,7 @@ export default function App() {
         const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
         const decision = reconcileLoginLedger(remoteState, cacheRef.current, new Date());
         adopt(decision.state);
-        if (decision.push) await pushLedger(decision.state);
+        if (decision.push) await pushLedger(decision.state, identity);
         if (cancelled || identityRef.current !== identity) return;
         serverVersionRef.current = decision.state.updatedAt;
         pushReadyRef.current = true;
@@ -197,7 +197,7 @@ export default function App() {
       void (async () => {
         setCloudStatus('syncing');
         try {
-          await pushLedger(state);
+          await pushLedger(state, identity);
           if (identityRef.current !== identity) return;
           serverVersionRef.current = state.updatedAt;
           setCloudStatus('synced');
@@ -221,7 +221,7 @@ export default function App() {
       if (syncedForRef.current !== id || !pushReadyRef.current) return;
       if (serverVersionRef.current === local.updatedAt) return;
       try {
-        await pushLedger(local);
+        await pushLedger(local, id);
         serverVersionRef.current = local.updatedAt;
       } catch {
         /* 로그아웃은 그대로 진행 — 이 계정의 기기 사본은 남아 있다 */
@@ -240,7 +240,7 @@ export default function App() {
       const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
       const decision = reconcileLoginLedger(remoteState, local, new Date());
       if (decision.state !== local) adopt(decision.state);
-      if (decision.push) await pushLedger(decision.state);
+      if (decision.push) await pushLedger(decision.state, identity);
       if (identityRef.current !== identity) return;
       serverVersionRef.current = decision.state.updatedAt;
       syncedForRef.current = identity;

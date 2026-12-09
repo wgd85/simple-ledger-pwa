@@ -262,7 +262,7 @@ describe('/api/ledger 사용자별 격리', () => {
     expect(store.ledgers.get(b.id)?.ledger).toEqual(ledgerB);
   });
 
-  it('본문에 남의 userId 를 넣어도 쿠키의 사용자 칸에만 쓴다', async () => {
+  it('본문의 userId 가 세션 사용자와 다르면 409 로 거절하고 아무 칸에도 쓰지 않는다', async () => {
     const { store, a, b } = await twoUsers();
     const written = await handleLedger(
       {
@@ -272,9 +272,20 @@ describe('/api/ledger 사용자별 격리', () => {
       },
       ledgerDeps({ store, secret: SECRET }),
     );
-    expect(written.status).toBe(200);
+    expect(written.status).toBe(409);
+    expect((written.body as { code: string }).code).toBe('user_mismatch');
     expect(store.ledgers.has(a.id)).toBe(false);
-    expect(store.ledgers.get(b.id)?.ledger).toMatchObject({ note: 'B가 A 자리에 쓰기 시도' });
+    expect(store.ledgers.has(b.id)).toBe(false);
+  });
+
+  it('본문의 userId 가 세션 사용자와 같으면 그 칸에 쓴다', async () => {
+    const { store, a } = await twoUsers();
+    const saved = await handleLedger(
+      { method: 'PUT', body: { userId: a.id, ledger: { transactions: [], accounts: [] } }, cookie: a.cookie },
+      ledgerDeps({ store, secret: SECRET }),
+    );
+    expect(saved.status).toBe(200);
+    expect(store.ledgers.get(a.id)?.ledger).toEqual({ transactions: [], accounts: [] });
   });
 
   it('세션이 없거나 위조된 쿠키로는 어떤 장부도 읽고 쓰지 못한다', async () => {

@@ -85,10 +85,12 @@ export function pullLedger(): Promise<CloudLedger> {
   return call<CloudLedger & { ok: true }>('/api/ledger', { method: 'GET' });
 }
 
-export async function pushLedger(ledger: unknown): Promise<string> {
+export async function pushLedger(ledger: unknown, expectedUserId?: string): Promise<string> {
   const result = await call<{ updatedAt: string }>('/api/ledger', {
     method: 'PUT',
-    body: JSON.stringify({ ledger }),
+    // 화면이 들고 있는 장부의 주인을 함께 보낸다 — 다른 탭에서 계정이 바뀐 경우
+    // 세션 쿠키와 다른 사용자의 장부를 그 계정에 밀어 넣지 않게 서버가 거절한다.
+    body: JSON.stringify({ ledger, userId: expectedUserId }),
   });
   return result.updatedAt;
 }
