@@ -107,7 +107,7 @@ export function AuthPanel({ account, cloudStatus, cloudMessage, onSyncNow, onOpe
           <span>
             {signedIn
               ? '기기를 바꿔도 같은 장부를 이어서 쓸 수 있어요'
-              : '로그인하지 않아도 이 기기에 저장되고, 로그인하면 서버에도 보관돼요'}
+              : '로그인하지 않아도 이 기기에 저장돼요 · 게스트 기록은 계정 장부와 따로 보관돼요'}
           </span>
         </div>
         <span className={`auth-chip ${signedIn ? 'on' : account.setupRequired ? '' : 'local'}`}>{chip}</span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   changePassword as apiChangePassword,
@@ -29,8 +29,14 @@ export interface AccountApi {
 /**
  * 서버 세션(HttpOnly 쿠키)을 기준으로 로그인 상태를 관리한다.
  * 서버에 닿지 않으면(오프라인·점검) 로그인은 그대로 두고 안내만 한다 — 로컬 장부는 계속 쓸 수 있다.
+ *
+ * `beforeLogout` 은 쿠키를 지우기 전에 불린다. 화면이 마지막 변경을 그 계정 장부로
+ * 저장하고 나서 게스트 화면으로 넘어가기 위한 자리다.
  */
-export function useAccount(): AccountApi {
+export function useAccount(options: { beforeLogout?: () => Promise<void> } = {}): AccountApi {
+  const beforeLogoutRef = useRef(options.beforeLogout);
+  beforeLogoutRef.current = options.beforeLogout;
+
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<AccountUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -99,13 +105,18 @@ export function useAccount(): AccountApi {
   const logout = useCallback(async () => {
     setPending(true);
     try {
+      await beforeLogoutRef.current?.();
+    } catch {
+      /* 마지막 저장이 실패해도 로그아웃은 진행한다 */
+    }
+    try {
       await apiLogout();
     } catch {
       /* 네트워크가 없어도 화면은 로그아웃 상태로 */
     } finally {
       setPending(false);
       setUser(null);
-      setMessage('로그아웃했어요. 이 기기에 저장된 장부는 그대로 있어요.');
+      setMessage('로그아웃했어요. 이 기기의 게스트 화면으로 돌아갑니다.');
       void fetchAuthState()
         .then((state) => setSetupRequired(state.setupRequired))
         .catch(() => undefined);

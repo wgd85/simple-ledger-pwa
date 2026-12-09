@@ -6,8 +6,9 @@ import type { ChatMessage } from './components/ChatPanel';
 import { useSpeech } from './hooks/useSpeech';
 import { useAccount } from './hooks/useAccount';
 import type { CloudStatus } from './components/AuthPanel';
-import { createStorage, normalizeState } from '../lib/storage-adapter';
+import { createStorage, ledgerStorageKey, normalizeState } from '../lib/storage-adapter';
 import { pullLedger, pushLedger } from '../lib/account-api';
+import { reconcileLoginLedger } from '../lib/ledger-identity';
 import { createSeedState } from '../lib/seed';
 import { createEmptyState, uid, withoutSampleFixed, type FixedExpense, type LedgerState, type Tx } from '../lib/model';
 import { computeSummary, sortTransactions } from '../lib/finance';
@@ -29,11 +30,25 @@ function greeting(state: LedgerState): ChatMessage {
 }
 
 export default function App() {
-  const storage = useMemo(() => createStorage(), []);
   const speech = useSpeech();
-  const account = useAccount();
+  // 로그아웃 직전에 마지막 기록을 서버에 밀어 넣는다(디바운스 대기 중인 저장 유실 방지).
+  const flushCloudRef = useRef<(() => Promise<void>) | null>(null);
+  const account = useAccount({ beforeLogout: () => flushCloudRef.current?.() ?? Promise.resolve() });
+
+  /**
+   * 지금 화면이 누구의 장부인지.
+   * undefined = 아직 모름(계정 확인 전) / null = 게스트(비로그인) / string = 로그인 사용자 id
+   */
+  const identity = account.ready ? (account.user?.id ?? null) : undefined;
+
+  // 저장소도 정체성별로 따로 연다 — 게스트·사용자A·사용자B가 같은 칸을 쓰지 않는다.
+  const storage = useMemo(() => createStorage(undefined, ledgerStorageKey(identity ?? null)), [identity]);
 
   const [state, setState] = useState<LedgerState | null>(null);
+  /** state 가 어느 정체성의 장부인지 — 남의 장부를 화면에 그리지 않기 위한 표식 */
+  const [owner, setOwner] = useState<string | null | undefined>(undefined);
+  /** 로그인 사용자의 첫 서버 장부 맞추기가 끝났는지 — 끝나기 전 빈 장부를 잠깐 보여 주지 않는다. */
+  const [syncSettled, setSyncSettled] = useState(false);
   const [stateReady, setStateReady] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -45,142 +60,204 @@ export default function App() {
   const [cloudMessage, setCloudMessage] = useState<string | null>(null);
 
   const stateRef = useRef<LedgerState | null>(null);
-  const loadedRef = useRef(false);
+  const ownerRef = useRef<string | null | undefined>(undefined);
+  const identityRef = useRef<string | null | undefined>(identity);
+  /** 이 정체성으로 서버와 한 번 맞춘 뒤에만 자동 저장을 허용한다. */
   const syncedForRef = useRef<string | null>(null);
+  /** 서버 장부를 실제로 받아 본 뒤에만 자동 저장을 열어 둔다(연결 실패 상태에서 덮어쓰지 않게). */
+  const pushReadyRef = useRef(false);
+  /** 서버에 마지막으로 알려진 장부의 updatedAt */
+  const serverVersionRef = useRef<string | null>(null);
+  /** 이 정체성의 이 기기 사본(저장된 것이 없으면 null) — 빈 장부로 서버를 덮지 않기 위해 따로 든다. */
+  const cacheRef = useRef<LedgerState | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
   useEffect(() => {
+    identityRef.current = identity;
+  }, [identity]);
+
+  useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
-  const adopt = useCallback(
-    (next: LedgerState) => {
-      stateRef.current = next;
-      setState(next);
-      void storage.save(next);
-      setMessages([greeting(next)]);
-    },
-    [storage],
-  );
+  const adopt = useCallback((next: LedgerState) => {
+    stateRef.current = next;
+    setState(next);
+    setMessages([greeting(next)]);
+  }, []);
 
+  // 1) 이 정체성의 장부를 이 기기에서 연다. 다른 정체성의 칸은 읽지 않는다.
   useEffect(() => {
-    if (loadedRef.current) return;
-    loadedRef.current = true;
+    if (identity === undefined) return;
+    let cancelled = false;
+    ownerRef.current = undefined;
+    cacheRef.current = null;
+    pushReadyRef.current = false;
+    setOwner(undefined);
+    setSyncSettled(identity === null);
+    setStateReady(false);
+    setMessages([]);
+    setToast(null);
+    setThinking(false);
+    setInput('');
     void (async () => {
-      const loaded = await storage.load();
-      const initial = loaded ?? createSeedState(new Date());
+      const cached = await storage.load();
+      if (cancelled) return;
+      // 게스트는 체험용 샘플로, 로그인 사용자는 깨끗한 빈 장부로 시작한다(서버 장부는 2)에서 받는다).
+      const initial = cached ?? (identity ? createEmptyState(new Date()) : createSeedState(new Date()));
+      cacheRef.current = cached;
+      if (!cached) void storage.save(initial);
+      ownerRef.current = identity;
       stateRef.current = initial;
       setState(initial);
-      setStateReady(true);
-      if (!loaded) void storage.save(initial);
+      setOwner(identity);
       setMessages([greeting(initial)]);
-    })();
-  }, [storage]);
-
-  useEffect(() => {
-    if (state) void storage.save(state);
-  }, [state, storage]);
-
-  // 로그인하면 서버 장부와 한 번 맞춘다.
-  // 서버에 장부가 없으면 45일치 샘플 대신 깨끗한 실사용 장부로 시작하고,
-  // 로그인 전에 직접 입력한 기록(샘플 아님)은 그대로 살린다.
-  useEffect(() => {
-    const userId = account.user?.id ?? null;
-    if (!userId) {
-      syncedForRef.current = null;
-      setCloudStatus('idle');
-      setCloudMessage(null);
-      return;
-    }
-    if (!stateReady || syncedForRef.current === userId) return;
-    syncedForRef.current = userId;
-
-    let cancelled = false;
-    setCloudStatus('syncing');
-    setCloudMessage(null);
-    void (async () => {
-      try {
-        const remote = await pullLedger();
-        if (cancelled) return;
-        const local = stateRef.current;
-        const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
-        if (remoteState) {
-          adopt(remoteState);
-          setCloudStatus('synced');
-          setCloudMessage('서버에 저장돼 있던 장부를 이 기기로 불러왔어요.');
-          return;
-        }
-        if (!local) return;
-        const own = local.transactions.filter((tx) => tx.source !== 'sample');
-        const base = createEmptyState(new Date());
-        const next: LedgerState = own.length
-          ? { ...base, transactions: own, updatedAt: new Date().toISOString() }
-          : base;
-        adopt(next);
-        await pushLedger(next);
-        if (cancelled) return;
-        setCloudStatus('synced');
-        setCloudMessage(
-          own.length
-            ? '서버에는 장부가 없어서 이 기기의 내 기록만 올려 새 장부를 시작했어요.'
-            : '빈 장부로 시작했어요. 이제 입력하는 기록이 서버에도 저장돼요.',
-        );
-      } catch {
-        if (cancelled) return;
-        setCloudStatus('error');
-        setCloudMessage('서버에 연결하지 못했어요. 이 기기에는 계속 저장되고 있어요.');
-      }
+      setStateReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [account.user?.id, stateReady, adopt]);
+  }, [identity, storage]);
 
-  // 기록이 바뀔 때마다 조용히 서버에 저장한다(로그인 상태에서만).
+  // 2) 지금 정체성의 장부만 그 정체성의 칸에 저장한다.
   useEffect(() => {
-    if (!state || !account.user) return;
+    if (!state || owner === undefined || owner !== identity) return;
+    void storage.save(state);
+  }, [state, storage, owner, identity]);
+
+  // 3) 로그인하면 그 계정의 서버 장부를 기준으로 한 번 맞춘다.
+  //    게스트 기록은 여기로 넘어오지 않는다 — 서버 장부가 없으면 빈 장부로 시작한다.
+  useEffect(() => {
+    if (identity === undefined) return;
+    if (!identity) {
+      syncedForRef.current = null;
+      serverVersionRef.current = null;
+      pushReadyRef.current = false;
+      setSyncSettled(true);
+      setCloudStatus('idle');
+      setCloudMessage(null);
+      return;
+    }
+    if (!stateReady || owner !== identity || !stateRef.current) return;
+    if (syncedForRef.current === identity) return;
+    syncedForRef.current = identity;
+
+    let cancelled = false;
+    setCloudStatus('syncing');
+    setCloudMessage(null);
+    // 서버가 응답하지 않아도 화면이 계속 가려지지는 않게 한다.
+    const safety = setTimeout(() => setSyncSettled(true), 6000);
+    void (async () => {
+      try {
+        const remote = await pullLedger();
+        if (cancelled || identityRef.current !== identity) return;
+        const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
+        const decision = reconcileLoginLedger(remoteState, cacheRef.current, new Date());
+        adopt(decision.state);
+        if (decision.push) await pushLedger(decision.state);
+        if (cancelled || identityRef.current !== identity) return;
+        serverVersionRef.current = decision.state.updatedAt;
+        pushReadyRef.current = true;
+        setCloudStatus('synced');
+        setCloudMessage(
+          decision.source === 'remote'
+            ? '서버에 저장돼 있던 장부를 이 기기로 불러왔어요.'
+            : decision.source === 'cache'
+              ? '이 기기에 있던 이 계정의 기록을 서버 장부로 올렸어요.'
+              : '빈 장부로 시작했어요. 이제 입력하는 기록이 서버에도 저장돼요.',
+        );
+      } catch {
+        if (cancelled || identityRef.current !== identity) return;
+        setCloudStatus('error');
+        setCloudMessage('서버에 연결하지 못했어요. 기록은 이 계정의 이 기기 저장소에 남아 있어요.');
+      } finally {
+        if (!cancelled) {
+          clearTimeout(safety);
+          setSyncSettled(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(safety);
+    };
+  }, [identity, owner, stateReady, adopt]);
+
+  // 4) 기록이 바뀔 때마다 조용히 서버에 저장한다(서버와 한 번 맞춘 로그인 사용자만).
+  useEffect(() => {
+    if (!state || !identity || owner !== identity) return;
+    if (syncedForRef.current !== identity || !pushReadyRef.current) return;
+    if (serverVersionRef.current === state.updatedAt) return;
     const timer = setTimeout(() => {
+      if (identityRef.current !== identity || ownerRef.current !== identity) return;
       void (async () => {
         setCloudStatus('syncing');
         try {
           await pushLedger(state);
+          if (identityRef.current !== identity) return;
+          serverVersionRef.current = state.updatedAt;
           setCloudStatus('synced');
           setCloudMessage(null);
         } catch (error) {
+          if (identityRef.current !== identity) return;
           setCloudStatus('error');
           setCloudMessage(error instanceof Error ? error.message : '서버 저장이 잠시 멈췄어요.');
         }
       })();
     }, 1200);
     return () => clearTimeout(timer);
-  }, [state, account.user]);
+  }, [state, identity, owner]);
+
+  // 로그아웃 직전 호출 — 대기 중인 마지막 변경을 그 계정 장부로 보낸다.
+  useEffect(() => {
+    flushCloudRef.current = async () => {
+      const local = stateRef.current;
+      const id = identityRef.current;
+      if (!local || !id || ownerRef.current !== id) return;
+      if (syncedForRef.current !== id || !pushReadyRef.current) return;
+      if (serverVersionRef.current === local.updatedAt) return;
+      try {
+        await pushLedger(local);
+        serverVersionRef.current = local.updatedAt;
+      } catch {
+        /* 로그아웃은 그대로 진행 — 이 계정의 기기 사본은 남아 있다 */
+      }
+    };
+  }, []);
 
   const syncNow = useCallback(async () => {
     const local = stateRef.current;
-    if (!local || !account.user) return;
+    if (!local || !identity || ownerRef.current !== identity) return;
     setCloudStatus('syncing');
     setCloudMessage(null);
     try {
       const remote = await pullLedger();
+      if (identityRef.current !== identity) return;
       const remoteState = remote.ledger ? normalizeState(remote.ledger) : null;
-      if (remoteState && remoteState.updatedAt > local.updatedAt) {
-        adopt(remoteState);
-        setCloudStatus('synced');
-        setCloudMessage('서버의 최신 장부를 불러왔어요.');
-        return;
-      }
-      await pushLedger(local);
+      const decision = reconcileLoginLedger(remoteState, local, new Date());
+      if (decision.state !== local) adopt(decision.state);
+      if (decision.push) await pushLedger(decision.state);
+      if (identityRef.current !== identity) return;
+      serverVersionRef.current = decision.state.updatedAt;
+      syncedForRef.current = identity;
+      pushReadyRef.current = true;
+      setSyncSettled(true);
       setCloudStatus('synced');
-      setCloudMessage('지금 이 기기 장부를 서버에 저장했어요.');
+      setCloudMessage(
+        decision.source === 'remote'
+          ? '서버의 최신 장부를 불러왔어요.'
+          : '지금 이 기기 장부를 서버에 저장했어요.',
+      );
     } catch (error) {
+      if (identityRef.current !== identity) return;
       setCloudStatus('error');
       setCloudMessage(error instanceof Error ? error.message : '서버에 연결하지 못했어요.');
     }
-  }, [account.user, adopt]);
+  }, [identity, adopt]);
 
   // 오프라인 큐: 저장에 실패해도 화면 기록은 유지하고, 연결이 돌아오면 다시 저장한다.
   useEffect(
@@ -404,7 +481,7 @@ export default function App() {
   const showExamples = !messages.some((m) => m.role === 'user');
   const onlySamples = Boolean(state && state.transactions.length > 0 && state.transactions.every((tx) => tx.source === 'sample'));
 
-  if (!state || !summary) {
+  if (!state || !summary || owner !== identity || !syncSettled) {
     return (
       <div className="splash" role="status">
         <span className="splash-dot" />

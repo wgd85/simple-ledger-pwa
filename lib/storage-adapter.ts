@@ -22,8 +22,28 @@ export interface StorageAdapter {
   clear(): Promise<void>;
 }
 
-export const STORAGE_KEY = 'simple-ledger-v1';
+/**
+ * 저장 키는 **정체성별**로 나뉜다 — 게스트 체험과 로그인 사용자 장부가 같은 칸을 쓰면
+ * 로그아웃한 화면에 남의 장부가 그대로 보이고, 다음 로그인 사용자의 서버 장부로까지
+ * 넘어간다(2026-12-09 마스터 지적).
+ */
+/** 예전 단일 키 — 새 코드는 읽지도 쓰지도 않는다(원본 보존용으로 남겨 둔다). */
+export const LEGACY_STORAGE_KEY = 'simple-ledger-v1';
+/** 비로그인(게스트 체험) 장부 키. */
+export const GUEST_STORAGE_KEY = 'simple-ledger-v1:guest';
+/** 하위 호환: 한때 단일 키로 쓰던 이름. */
+export const STORAGE_KEY = GUEST_STORAGE_KEY;
 const DEVICE_KEY = 'simple-ledger-device';
+
+/** 로그인 사용자 한 명의 장부 키. */
+export function userStorageKey(userId: string): string {
+  return `simple-ledger-v1:user:${userId}`;
+}
+
+/** 이 기기에서 이 사용자(또는 게스트)의 장부를 담는 키. */
+export function ledgerStorageKey(userId: string | null | undefined): string {
+  return userId ? userStorageKey(userId) : GUEST_STORAGE_KEY;
+}
 
 /** 버전 1 기록에 없던 분류 필드를 채워 넣는다(무중단 마이그레이션). */
 export function normalizeTx(raw: unknown): Tx | null {
@@ -94,9 +114,15 @@ export function normalizeState(raw: unknown, now = new Date()): LedgerState | nu
 export class LocalStorageAdapter implements StorageAdapter {
   readonly name = 'local';
 
+  constructor(private key: string = GUEST_STORAGE_KEY) {}
+
+  get storageKey(): string {
+    return this.key;
+  }
+
   async load(): Promise<LedgerState | null> {
     try {
-      const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+      const raw = globalThis.localStorage?.getItem(this.key);
       if (!raw) return null;
       return normalizeState(JSON.parse(raw));
     } catch {
@@ -106,7 +132,7 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   async save(state: LedgerState): Promise<void> {
     try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(state));
+      globalThis.localStorage?.setItem(this.key, JSON.stringify(state));
     } catch {
       /* 사파리 프라이빗 모드 등 저장 불가 환경 — 메모리 상태로 계속 동작 */
     }
@@ -114,7 +140,7 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   async clear(): Promise<void> {
     try {
-      globalThis.localStorage?.removeItem(STORAGE_KEY);
+      globalThis.localStorage?.removeItem(this.key);
     } catch {
       /* noop */
     }
@@ -356,12 +382,18 @@ export class QueuedStorageAdapter implements StorageAdapter {
   }
 }
 
-export function createStorage(env: StorageEnv = storageEnv()): QueuedStorageAdapter {
+export function createStorage(
+  env: StorageEnv = storageEnv(),
+  /** 정체성별 저장 키 — 게스트는 GUEST_STORAGE_KEY, 로그인 사용자는 userStorageKey(id). */
+  key: string = GUEST_STORAGE_KEY,
+): QueuedStorageAdapter {
   if (env.backend === 'supabase' && env.supabaseUrl && env.supabaseAnonKey) {
-    return new QueuedStorageAdapter(new SupabaseAdapter(env.supabaseUrl, env.supabaseAnonKey, env.ledgerId));
+    return new QueuedStorageAdapter(
+      new SupabaseAdapter(env.supabaseUrl, env.supabaseAnonKey, env.ledgerId ?? key),
+    );
   }
   if (env.backend === 'firebase' && env.firebase) {
-    return new QueuedStorageAdapter(new FirebaseAdapter(env.firebase, env.ledgerId || 'default'));
+    return new QueuedStorageAdapter(new FirebaseAdapter(env.firebase, env.ledgerId ?? key));
   }
-  return new QueuedStorageAdapter(new LocalStorageAdapter());
+  return new QueuedStorageAdapter(new LocalStorageAdapter(key));
 }
