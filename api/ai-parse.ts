@@ -101,7 +101,8 @@ export default async function handler(req: Request): Promise<Response> {
     const start = raw.indexOf('{');
     const end = raw.lastIndexOf('}');
     if (start === -1 || end <= start) {
-      return json({ ok: false, error: 'INVALID_AI_OUTPUT' }, 502);
+      // 모델이 JSON 대신 말문으로 답한 경우 — 화면은 규칙 엔진으로 폴백하면 되므로 200으로 알린다.
+      return json({ ok: false, error: 'INVALID_AI_OUTPUT' }, 200);
     }
 
     const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
