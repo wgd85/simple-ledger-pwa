@@ -77,6 +77,41 @@ describe('날짜 파싱', () => {
   it('날짜가 없으면 null', () => {
     expect(extractDate('커피 4,500원', NOW)).toBeNull();
   });
+
+  it('지난주 요일 — 지난주 같은 요일로 계산한다', () => {
+    // 2026-12-05(토). 지난주는 11/23(월)~11/29(일).
+    expect(extractDate('지난주 금요일 친구랑 술 5만원', NOW)?.iso).toBe('2026-11-27');
+    expect(extractDate('저번 주 수요일 병원비 3만원', NOW)?.iso).toBe('2026-11-25');
+  });
+
+  it('이번 주 요일 — 이번 주 그 요일, 아직 안 온 요일이면 지난주로 본다', () => {
+    // 이번 주는 11/30(월)~12/6(일).
+    expect(extractDate('이번 주 수요일 커피 4,500원', NOW)?.iso).toBe('2026-12-02');
+    expect(extractDate('이번 주 일요일 커피 4,500원', NOW)?.iso).toBe('2026-11-29');
+  });
+
+  it('지난 요일 — 오늘보다 앞선 가장 최근 그 요일', () => {
+    expect(extractDate('지난 금요일 커피 4,500원', NOW)?.iso).toBe('2026-12-04');
+  });
+
+  it('요일 없이 지난주 — 지난주 같은 요일', () => {
+    expect(extractDate('지난주에 마트 8만원', NOW)?.iso).toBe('2026-11-28');
+    expect(extractDate('저번 주에 마트 8만원', NOW)?.iso).toBe('2026-11-28');
+  });
+
+  it('지난달 — 같은 날, 없는 날짜는 그 달 마지막 날', () => {
+    expect(extractDate('지난달 월급 320만원 들어왔어', NOW)?.iso).toBe('2026-11-05');
+    expect(extractDate('지난달에 커피 5만원', NOW)?.iso).toBe('2026-11-05');
+    // 3월 31일 기준 지난달(2월)에는 31일이 없으므로 2월 28일로 맞춘다.
+    expect(extractDate('지난달 3만원 썼어', new Date(2026, 2, 31, 9, 0, 0))?.iso).toBe('2026-02-28');
+    expect(extractDate('지난달 말에 적금 50만원', NOW)?.iso).toBe('2026-11-30');
+    expect(extractDate('지난달 초에 월세 70만원', NOW)?.iso).toBe('2026-11-01');
+  });
+
+  it('이번 달 N일 · 월초', () => {
+    expect(extractDate('이번 달 1일에 넷플릭스 1만7천원', NOW)?.iso).toBe('2026-12-01');
+    expect(extractDate('월초에 월세 70만원', NOW)?.iso).toBe('2026-12-01');
+  });
 });
 
 describe('한 줄 입력 분류', () => {
@@ -223,5 +258,12 @@ describe('구어체 인식·문장 품질', () => {
       amount: 120000,
     });
     expect(parseLedgerText('어제 저녁 치킨 2만 3천원', ctx).tx).toMatchObject({ merchant: '치킨' });
+    expect(parseLedgerText('저번 주에 마트 8만원', ctx).tx).toMatchObject({ merchant: '마트', date: '2026-11-28' });
+    expect(parseLedgerText('월초에 월세 70만원', ctx).tx).toMatchObject({ merchant: '월세', date: '2026-12-01' });
+  });
+
+  it('오늘 기록이 아니면 피드백에 날짜를 말해 준다', () => {
+    expect(parseLedgerText('지난달 월급 320만원 들어왔어', ctx).reply).toContain('11월 5일에');
+    expect(parseLedgerText('커피 4,500원', ctx).reply).not.toContain('12월 5일에');
   });
 });

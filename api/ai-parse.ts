@@ -10,7 +10,12 @@ export const config = { runtime: 'edge' };
 
 const DEFAULT_BASE_URL = 'https://omni.sysruna.com/v1';
 const DEFAULT_MODEL = 'combo/laya-auto';
-const TIMEOUT_MS = 12_000;
+/**
+ * 게이트웨이는 보통 2초 안에 답하지만 꼬리 지연이 8~12초까지 늘어난다.
+ * 화면 쪽(9초)이 먼저 포기하지 않도록 그보다 짧게 끊고, 시간 초과는 오류가 아니라
+ * "규칙 엔진으로 넘어가라"는 200 응답으로 돌려준다(콘솔에 502가 남지 않는다).
+ */
+const TIMEOUT_MS = 8_500;
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -103,6 +108,11 @@ export default async function handler(req: Request): Promise<Response> {
     return json({ ok: true, model: data.model ?? model, result: parsed }, 200);
   } catch (error) {
     const name = error instanceof Error ? error.name : 'UNKNOWN';
-    return json({ ok: false, error: 'UPSTREAM_UNREACHABLE', detail: name }, 502);
+    // 시간 초과·네트워크 실패는 클라이언트가 규칙 엔진으로 폴백하면 되므로 200으로 알린다.
+    const timedOut = name === 'TimeoutError' || name === 'AbortError';
+    return json(
+      { ok: false, error: timedOut ? 'AI_TIMEOUT' : 'UPSTREAM_UNREACHABLE', detail: name },
+      timedOut ? 200 : 502,
+    );
   }
 }

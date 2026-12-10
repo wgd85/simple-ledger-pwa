@@ -312,8 +312,27 @@ export interface DateMatch {
   end: number;
 }
 
+const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
+
+/** 한국식 한 주의 시작(월요일) */
+function mondayOf(d: Date): Date {
+  const back = (d.getDay() + 6) % 7;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back);
+}
+
+function addDaysLocal(d: Date, days: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+}
+
+/** 그 달에 없는 날짜(31일 등)는 그 달 마지막 날로 맞춘다. */
+function dayInMonth(year: number, month: number, day: number): Date {
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  return new Date(year, month, Math.min(Math.max(day, 1), lastDay));
+}
+
 export function extractDate(text: string, now: Date): DateMatch | null {
   const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const make = (d: Date, index: number, length: number): DateMatch => ({ iso: toISODate(d), start: index, end: index + length });
 
   const relative: [RegExp, number][] = [
     [/오늘|금일/, 0],
@@ -335,10 +354,64 @@ export function extractDate(text: string, now: Date): DateMatch | null {
     return { iso: toISODate(d), start: rel.index, end: rel.index + rel[0].length };
   }
 
-  const lastMonth = /지난달\s*(\d{1,2})\s*일/.exec(text);
+  // "지난달 말"·"저번 달 초" — 날짜를 말하지 않고 달의 끝·처음을 가리킬 때
+  const lastMonthEdge = /(?:지난|저번)\s*달\s*(말|막바지|끝|초)/.exec(text);
+  if (lastMonthEdge) {
+    const prevYear = base.getMonth() === 0 ? base.getFullYear() - 1 : base.getFullYear();
+    const prevMonth = (base.getMonth() + 11) % 12;
+    const day = lastMonthEdge[1] === '초' ? 1 : new Date(prevYear, prevMonth + 1, 0).getDate();
+    return make(new Date(prevYear, prevMonth, day), lastMonthEdge.index, lastMonthEdge[0].length);
+  }
+
+  const lastMonth = /(?:지난|저번)\s*달\s*(\d{1,2})\s*일/.exec(text);
   if (lastMonth) {
     const d = new Date(base.getFullYear(), base.getMonth() - 1, Number(lastMonth[1]));
-    return { iso: toISODate(d), start: lastMonth.index, end: lastMonth.index + lastMonth[0].length };
+    return make(d, lastMonth.index, lastMonth[0].length);
+  }
+
+  // "지난달 월급"처럼 날만 말하지 않으면 지난달 같은 날로 본다.
+  const lastMonthBare = /(?:지난|저번)\s*달(?!\s*\d{1,2}\s*일)\s*(?:에는|에|쯤|경)?/.exec(text);
+  if (lastMonthBare) {
+    const y = base.getMonth() === 0 ? base.getFullYear() - 1 : base.getFullYear();
+    const m = (base.getMonth() + 11) % 12;
+    return make(dayInMonth(y, m, base.getDate()), lastMonthBare.index, lastMonthBare[0].length);
+  }
+
+  // "이번 달 5일에" — 이번 달 안의 날짜
+  const thisMonthDay = /(?:이번|이달|금월)\s*달?\s*(\d{1,2})\s*일/.exec(text);
+  if (thisMonthDay) {
+    return make(dayInMonth(base.getFullYear(), base.getMonth(), Number(thisMonthDay[1])), thisMonthDay.index, thisMonthDay[0].length);
+  }
+
+  // "지난주 금요일" — 지난주(월~일)의 그 요일
+  const weekWithDay = /(지난|저번|이번)\s*주\s*(일|월|화|수|목|금|토)\s*요일/.exec(text);
+  if (weekWithDay) {
+    const monday = mondayOf(base);
+    const offset = (WEEKDAY_LABELS.indexOf(weekWithDay[2]) + 6) % 7; // 월=0 … 일=6
+    let d = addDaysLocal(monday, offset + (weekWithDay[1] === '이번' ? 0 : -7));
+    // "이번 주 금요일"을 이후에 말했다면 지난 그 요일로 본다(미래 기록을 만들지 않는다).
+    if (weekWithDay[1] === '이번' && d > base) d = addDaysLocal(d, -7);
+    return make(d, weekWithDay.index, weekWithDay[0].length);
+  }
+
+  // "지난 금요일" — 오늘보다 앞선 가장 최근의 그 요일
+  const pastWeekday = /(?:지난|저번)\s*(일|월|화|수|목|금|토)\s*요일/.exec(text);
+  if (pastWeekday) {
+    let back = (base.getDay() - WEEKDAY_LABELS.indexOf(pastWeekday[1]) + 7) % 7;
+    if (back === 0) back = 7;
+    return make(addDaysLocal(base, -back), pastWeekday.index, pastWeekday[0].length);
+  }
+
+  // "지난주에"처럼 요일 없이 주만 말하면 지난주 같은 요일로 둔다.
+  const pastWeek = /(?:지난|저번)\s*주(?![요일])\s*(?:에는|에|쯤|경)?/.exec(text);
+  if (pastWeek) {
+    return make(addDaysLocal(base, -7), pastWeek.index, pastWeek[0].length);
+  }
+
+  // "월초에" — 이번 달 1일
+  const monthStart = /(?<!\d)월\s*초/.exec(text);
+  if (monthStart) {
+    return make(new Date(base.getFullYear(), base.getMonth(), 1), monthStart.index, monthStart[0].length);
   }
 
   const full = /(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(text);
@@ -499,6 +572,7 @@ const STOPWORDS = new Set([
   '주말', '평일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일',
   '승인', '입금', '출금', '거래', '알림', '잔액', '잔고', '누적', '사용액', '승인금액',
   '지난주', '이번주', '저번주', '다음주', '지난달', '이번달', '저번달', '내일', '모레', '주중',
+  '주', '달', '월초', '월말', '말', '초', '경', '무렵',
   '중고', '판매',
 ]);
 
@@ -529,6 +603,7 @@ export function extractMerchant(
     .filter((t) => !STOPWORDS.has(t))
     .filter((t) => !excludedSet.has(t))
     .filter((t) => !/(썼|샀|먹|마셨|결제|냈|보냈|이체|송금|들어왔|받았|받아|나갔|지불|구입|구매|출금|질렀|했음|해써|씀|사서|사먹|팔았|팔아|벌었|드렸|줬|줘|넣었|빠져나갔)/.test(t))
+    // 조사를 먼저 떼어 "주에"·"달에" 같은 시간 표현 꼬리가 상점명으로 남지 않게 한다.
     .map(stripParticle)
     .filter((t) => t.length >= 1 && !STOPWORDS.has(t) && !excludedSet.has(t));
 
@@ -548,7 +623,15 @@ function upcomingFixedNote(summary: ReturnType<typeof computeSummary>, now: Date
   return `${soon.name} ${wonKo(soon.amount)}이 ${when} 나가요.`;
 }
 
+/** 오늘 기록이 아니면 날짜를 말해 준다 — 잘못 잡힌 날짜를 사용자가 바로 알아채게. */
+function whenPhrase(iso: string, now: Date): string {
+  if (iso === toISODate(now)) return '';
+  const [, month, day] = iso.split('-');
+  return `${Number(month)}월 ${Number(day)}일에 `;
+}
+
 export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: Date): string {
+  const when = whenPhrase(parsed.date, now);
   const temp: Tx = {
     ...parsed,
     id: 'preview',
@@ -559,26 +642,26 @@ export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: D
   const note = upcomingFixedNote(summary, now);
 
   if (parsed.type === 'income') {
-    const line = `${parsed.merchant} ${wonKo(parsed.amount)}이 ${parsed.account}에 들어왔어요. 이번 달 수입은 ${wonShort(summary.monthIncome)}이에요.`;
+    const line = `${when}${parsed.merchant} ${wonKo(parsed.amount)}이 ${parsed.account}에 들어왔어요. 이번 달 수입은 ${wonShort(summary.monthIncome)}이에요.`;
     return note ? `${line}\n${note}` : line;
   }
   if (parsed.type === 'transfer') {
     const toKind = state.accounts.find((a) => a.name === parsed.toAccount)?.kind;
     if (parsed.toAccount && toKind === 'credit') {
-      const line = `${parsed.account} → ${parsed.toAccount} ${wonKo(parsed.amount)} 카드값으로 기록했어요. 통장 잔고는 ${wonShort(summary.totalBalance)}이에요.`;
+      const line = `${when}${parsed.account} → ${parsed.toAccount} ${wonKo(parsed.amount)} 카드값으로 기록했어요. 통장 잔고는 ${wonShort(summary.totalBalance)}이에요.`;
       return note ? `${line}\n${note}` : line;
     }
-    const line = `${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 잔고는 그대로 ${wonShort(summary.totalBalance)}예요.`;
+    const line = `${when}${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 잔고는 그대로 ${wonShort(summary.totalBalance)}예요.`;
     return note ? `${line}\n${note}` : line;
   }
   if (parsed.type === 'invest') {
     const label = ACCOUNT_CODE_META[parsed.account_code].label;
-    const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요. 지출 합계에서는 빼 두었어요. 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+    const line = `${when}${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요. 지출 합계에서는 빼 두었어요. 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
     return note ? `${line}\n${note}` : line;
   }
   const taxNote = parsed.tax_tag ? ` ${taxTagLabel(parsed.tax_tag)} 표시도 해 두었어요.` : '';
   const label = ACCOUNT_CODE_META[parsed.account_code].label;
-  const line = `${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요.${taxNote} 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
+  const line = `${when}${parsed.merchant} ${wonKo(parsed.amount)}을 ${label}${josa(label, '로')} 기록했어요.${taxNote} 이번 달 지출 ${wonShort(summary.monthExpense)}, 쓸 수 있는 돈 ${wonShort(summary.available)}이에요.`;
   return note ? `${line}\n${note}` : line;
 }
 
@@ -760,7 +843,7 @@ function normalizeLines(raw: string): string[] {
 
 /** 날짜·시간 표기는 금액 후보에서 빼되, 글자 수는 유지해 위치를 보존한다. */
 const DATE_SCAN =
-  /(?:\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일|지난달\s*\d{1,2}\s*일|\d{1,2}\s*일\s*(?:전|뒤|후)|\d{1,2}\s*\/\s*\d{1,2}|오늘|어제|어저께|그저께|그제|엊그제|(?:19|20)\d{2}\s*년/g;
+  /(?:\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일|(?:지난|저번|이번)\s*달\s*\d{1,2}\s*일|\d{1,2}\s*일\s*(?:전|뒤|후)|\d{1,2}\s*\/\s*\d{1,2}|오늘|어제|어저께|그저께|그제|엊그제|(?:19|20)\d{2}\s*년/g;
 const TIME_SCAN = /\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?|\d{1,2}\s*:\s*\d{2}/g;
 
 function spanMatches(text: string, pattern: RegExp): { start: number; end: number }[] {
