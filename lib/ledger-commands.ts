@@ -19,7 +19,7 @@ import {
 } from './ai-parser';
 import { addDays, startOfDay, toISODate } from './date-utils';
 import { josa } from './josa';
-import { computeSummary } from './finance';
+import { computeSummary, sortTransactions } from './finance';
 import { wonKo, wonShort } from './format';
 
 export type InterpretAction = 'record' | 'edit' | 'delete' | 'query' | 'ask' | 'balance';
@@ -556,6 +556,49 @@ function readQuerySubject(text: string): QuerySubject {
   return { category, merchant, type };
 }
 
+function parseRecentListCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  // "최근 3건 보여줘", "내역 보여줘", "마지막에 뭐 썼어" — 금액을 묻는 질문이 아닐 때만 목록으로 답한다.
+  const intent =
+    /(?:최근|마지막|요즘|방금)\s*(?:거래|내역|기록|쓴\s*것|지출|넣은\s*것)|(?:거래|내역|기록)\s*(?:목록|보여|알려|뭐)|(?:최근|마지막)\s*\d{1,2}\s*건/.exec(text);
+  if (!intent) return null;
+  if (/(얼마|합계|총액|몇\s*원|잔고)/.test(text)) return null;
+
+  const countMatch = /(\d{1,2})\s*건/.exec(text);
+  const limit = Math.min(Math.max(countMatch ? Number(countMatch[1]) : 3, 1), 10);
+  const rows = sortTransactions(ctx.state.transactions).slice(0, limit);
+
+  if (!rows.length) {
+    return {
+      action: 'query',
+      items: [],
+      reply: '아직 기록이 없어요. "커피 4,500원"처럼 한 줄로 말하면 제가 분류해서 넣어 둘게요.',
+      detail: [{ label: '건수', value: '0건' }],
+      confidence: 0.9,
+      engine: 'local-ko-rules',
+    };
+  }
+
+  const lines = rows.map((tx) => {
+    const [, month, day] = tx.date.split('-');
+    const sign = tx.type === 'income' ? '+' : '';
+    return `· ${Number(month)}월 ${Number(day)}일 ${tx.merchant} ${sign}${wonKo(tx.amount)}`;
+  });
+  const expenseTotal = rows.filter((tx) => tx.type === 'expense').reduce((acc, tx) => acc + tx.amount, 0);
+
+  return {
+    action: 'query',
+    items: [],
+    reply: [`최근 ${rows.length}건이에요.`, ...lines, expenseTotal ? `이 중 지출은 ${wonKo(expenseTotal)}이에요.` : ''].filter(Boolean).join('\n'),
+    detail: [
+      { label: '건수', value: `${rows.length}건` },
+      ...(expenseTotal ? [{ label: '지출', value: wonKo(expenseTotal) }] : []),
+    ],
+    confidence: 0.9,
+    engine: 'local-ko-rules',
+    chips: ['이번 달 전체 지출 얼마야?'],
+  };
+}
+
 function parseQueryCommand(text: string, ctx: ParseContext): InterpretResult | null {
   if (!QUERY_INTENT.test(text)) return null;
 
@@ -651,6 +694,9 @@ export function interpretLedgerInput(raw: string, ctx: ParseContext): InterpretR
 
   const edited = parseEditCommand(text, ctx);
   if (edited) return edited;
+
+  const recentList = parseRecentListCommand(text, ctx);
+  if (recentList) return recentList;
 
   const queried = parseQueryCommand(text, ctx);
   if (queried) return queried;

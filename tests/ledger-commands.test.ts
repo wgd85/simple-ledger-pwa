@@ -424,3 +424,30 @@ describe('새 계좌 잔고 입력과 오타 보정', () => {
     expect(rec?.items[0]?.amount).toBe(4500);
   });
 });
+
+describe('최근 내역 조회', () => {
+  it('"최근 3건 보여줘"는 최근 기록을 날짜와 함께 목록으로 답한다', () => {
+    const result = interpretLedgerInput('최근 3건 보여줘', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('최근 3건이에요');
+    expect(result.reply).toContain('메가커피');
+    expect(result.reply).toContain('치과');
+    // 가장 오래된 기록(11월 백반집)은 3건에 들지 않는다.
+    expect(result.reply).not.toContain('백반집');
+    expect(result.detail).toEqual(
+      expect.arrayContaining([{ label: '건수', value: '3건' }]),
+    );
+  });
+
+  it('"내역 보여줘"는 기본 3건, 기록이 없으면 안내한다', () => {
+    expect(interpretLedgerInput('내역 보여줘', ctxOf()).reply).toContain('최근 3건이에요');
+    const empty = createEmptyState(NOW);
+    expect(interpretLedgerInput('내역 보여줘', { now: NOW, state: empty }).reply).toContain('아직 기록이 없어요');
+  });
+
+  it('금액을 묻는 질문은 목록이 아니라 질의로 답한다', () => {
+    const result = interpretLedgerInput('이번 달 카페 얼마 썼어', ctxOf());
+    expect(result.reply).toContain('8,100원');
+    expect(result.reply).not.toContain('최근');
+  });
+});
