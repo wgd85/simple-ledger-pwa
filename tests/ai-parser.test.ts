@@ -5,6 +5,7 @@ import {
   extractDate,
   normalizeText,
   parseLedgerText,
+  parseLedgerTextMany,
   sinoToNumber,
 } from '../lib/ai-parser';
 import { createEmptyState, DEFAULT_FIXED } from '../lib/model';
@@ -265,5 +266,60 @@ describe('구어체 인식·문장 품질', () => {
   it('오늘 기록이 아니면 피드백에 날짜를 말해 준다', () => {
     expect(parseLedgerText('지난달 월급 320만원 들어왔어', ctx).reply).toContain('11월 5일에');
     expect(parseLedgerText('커피 4,500원', ctx).reply).not.toContain('12월 5일에');
+  });
+});
+
+describe('계좌 별칭·미등록 계좌', () => {
+  const withAccount = () => {
+    const s = createEmptyState(NOW, 0);
+    s.accounts.push({ id: 'toss-bank', name: '토스뱅크', kind: 'bank', opening: 1200000 });
+    return { now: NOW, state: s };
+  };
+
+  it('이름이 긴 표기를 먼저 고른다 — "국민카드"를 "국민"으로 보지 않는다', () => {
+    expect(parseLedgerText('국민카드로 커피 5,000원', ctx).tx).toMatchObject({ account: '국민카드' });
+    expect(parseLedgerText('신한카드로 택시 12,000원', ctx).tx).toMatchObject({ account: '신한카드' });
+  });
+
+  it('장부에 만든 계좌(토스뱅크)를 이체 출발 계좌로 알아본다', () => {
+    const result = parseLedgerText('토스뱅크에서 국민은행으로 10만원 이체했어', withAccount());
+    expect(result.tx).toMatchObject({ type: 'transfer', amount: 100000, account: '토스뱅크', toAccount: '국민은행' });
+    expect(result.createdAccounts).toBeUndefined();
+  });
+
+  it('모르는 은행이 나온 이체는 그 계좌를 새로 만들어 방향을 지킨다', () => {
+    const result = parseLedgerText('농협에서 국민은행으로 10만원 이체했어', ctx);
+    expect(result.tx).toMatchObject({ account: '농협은행', toAccount: '국민은행' });
+    expect(result.createdAccounts?.map((a) => a.name)).toEqual(['농협은행']);
+    expect(result.reply).toContain('농협은행 계좌도 새로 추가했어요');
+  });
+
+  it('모르는 카드도 이름을 콕 집으면 새로 만들어 쓴다', () => {
+    const result = parseLedgerText('삼성카드로 3만원 결제했어', ctx);
+    expect(result.tx).toMatchObject({ type: 'expense', account: '삼성카드' });
+    expect(result.createdAccounts?.map((a) => a.name)).toEqual(['삼성카드']);
+  });
+
+  it('"카드값"은 새 카드를 만들지 않고 통장 → 카드 이체로 남긴다', () => {
+    const noKbCard = createEmptyState(NOW, 0);
+    noKbCard.accounts = noKbCard.accounts.filter((a) => a.name !== '국민카드');
+    noKbCard.accounts.push({ id: 'samsung', name: '삼성카드', kind: 'credit', opening: 0 });
+    const result = parseLedgerText('카드값 52만원 빠져나갔어', { now: NOW, state: noKbCard });
+    expect(result.tx).toMatchObject({ type: 'transfer', amount: 520000, account: '국민은행', toAccount: '신한카드' });
+    expect(result.createdAccounts).toBeUndefined();
+  });
+
+  it('"카페"는 카카오페이 계좌가 아니라 카페 결제로 읽는다', () => {
+    const cafe = createEmptyState(NOW, 0);
+    cafe.accounts.push({ id: 'kakao-pay', name: '카카오페이', kind: 'bank', opening: 50000 });
+    const result = parseLedgerText('카페에서 커피 4,500원', { now: NOW, state: cafe });
+    expect(result.tx?.account).not.toBe('카카오페이');
+    expect(result.tx).toMatchObject({ account: '국민카드', category: '카페' });
+  });
+
+  it('여러 줄에서 새로 만든 계좌를 다음 줄이 바로 쓴다', () => {
+    const result = parseLedgerTextMany('농협에서 국민은행으로 5만원 이체했어\n농협 잔고?', ctx);
+    expect(result.items[0]).toMatchObject({ account: '농협은행', toAccount: '국민은행' });
+    expect(result.createdAccounts?.map((a) => a.name)).toEqual(['농협은행']);
   });
 });

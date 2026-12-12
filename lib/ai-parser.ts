@@ -32,6 +32,8 @@ import {
   taxTagLabel,
 } from './taxonomy';
 import { buildDonTokSystemPrompt, buildDonTokUserPrompt } from './dontok-prompt';
+import { accountAliasWords, findAccountMentions, findUnregisteredAccount } from './account-aliases';
+import type { AccountHit } from './account-aliases';
 
 export interface ParsedTransaction {
   type: TxType;
@@ -74,6 +76,8 @@ export interface ParseResult {
   confidence: number;
   missing: ('amount' | 'merchant' | 'account')[];
   engine: string;
+  /** "농협에서 국민은행으로 이체"처럼 장부에 없던 계좌를 처음 쓴 경우 */
+  createdAccounts?: Account[];
 }
 
 export interface ParseContext {
@@ -456,34 +460,9 @@ export function detectType(text: string): { type: TxType; explicit: boolean } {
 /* 계좌                                                                */
 /* ------------------------------------------------------------------ */
 
-const ACCOUNT_ALIASES: { name: string; aliases: string[] }[] = [
-  { name: '국민카드', aliases: ['국민카드', '국민 카드', 'kb카드', 'KB카드', '신용카드', '체크카드', '카드'] },
-  { name: '신한카드', aliases: ['신한카드', '신한 카드', '신한'] },
-  { name: '카카오뱅크', aliases: ['카카오뱅크', '카카오 뱅크', '카뱅'] },
-  { name: '국민은행', aliases: ['국민은행', '국민 은행', 'kb국민', 'KB국민', '국민'] },
-  { name: '현금', aliases: ['현금', '현찰', '지갑'] },
-];
-
-export interface AccountHit {
-  name: string;
-  index: number;
-}
-
-export function findAccountMentions(text: string, accounts: Account[]): AccountHit[] {
-  const known = new Set(accounts.map((a) => a.name));
-  const hits: AccountHit[] = [];
-  for (const { name, aliases } of ACCOUNT_ALIASES) {
-    if (!known.has(name)) continue;
-    for (const alias of aliases) {
-      const idx = text.indexOf(alias);
-      if (idx >= 0) {
-        hits.push({ name, index: idx });
-        break;
-      }
-    }
-  }
-  return hits.sort((a, b) => a.index - b.index);
-}
+// 계좌 별칭 표는 lib/account-aliases.ts 한 곳에서 관리한다(잔고 명령과 같은 표).
+export { findAccountMentions } from './account-aliases';
+export type { AccountHit } from './account-aliases';
 
 function ensure(name: string, accounts: Account[], fallback: string): string {
   return accounts.some((a) => a.name === name) ? name : fallback;
@@ -651,7 +630,7 @@ export function buildReply(parsed: ParsedTransaction, state: LedgerState, now: D
       const line = `${when}${parsed.account} → ${parsed.toAccount} ${wonKo(parsed.amount)} 카드값으로 기록했어요. 통장 잔고는 ${wonShort(summary.totalBalance)}이에요.`;
       return note ? `${line}\n${note}` : line;
     }
-    const line = `${when}${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 잔고는 그대로 ${wonShort(summary.totalBalance)}예요.`;
+    const line = `${when}${parsed.account} → ${parsed.toAccount ?? '?'} ${wonKo(parsed.amount)} 이체로 기록했어요. 총 잔고는 ${wonShort(summary.totalBalance)}이에요.`;
     return note ? `${line}\n${note}` : line;
   }
   if (parsed.type === 'invest') {
@@ -706,6 +685,25 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
   const hits = findAccountMentions(working, ctx.state.accounts);
   const categoryInfo = inferCategory(working);
 
+  // 문장이 이름을 콕 집은 은행·카드는 장부에 없으면 그 계좌를 새로 만들어 쓴다.
+  // ("농협에서 국민은행으로 이체"를 국민은행 → 카카오뱅크로, "삼성카드로 3만원"을 국민카드로 잘못 적지 않게)
+  const createdAccounts: Account[] = [];
+  const cardBillText = /(카드값|카드대금|결제대금)/.test(text);
+  if (!cardBillText) {
+    const unregistered = findUnregisteredAccount(working, ctx.state.accounts);
+    if (unregistered) {
+      createdAccounts.push({
+        id: `acc-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: unregistered.name,
+        kind: unregistered.kind,
+        opening: 0,
+      });
+      hits.push({ name: unregistered.name, index: unregistered.index });
+      hits.sort((a, b) => a.index - b.index);
+    }
+  }
+  const accountsForParse = [...ctx.state.accounts, ...createdAccounts];
+
   if (!amountMatch) {
     // "카드값 빠져나갔어"처럼 금액만 빠진 말은 무엇을 물어야 하는지 짚어 준다.
     const cardBill = /(카드값|카드대금|결제대금)/.test(text);
@@ -721,11 +719,11 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     };
   }
 
-  const { account, toAccount } = inferAccount(type, hits, ctx.state.accounts, classification.payment_method, text);
+  const { account, toAccount } = inferAccount(type, hits, accountsForParse, classification.payment_method, text);
   const merchant = extractMerchant(
     working,
     [{ start: amountMatch.start, end: amountMatch.end }],
-    [...hits.map((h) => h.name), ...ACCOUNT_ALIASES.flatMap((a) => a.aliases)],
+    [...hits.map((h) => h.name), ...accountAliasWords()],
     categoryInfo.category,
   );
 
@@ -736,7 +734,7 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     type === 'expense' ? ctx.state.fixed.find((f) => f.name === resolvedMerchant) : undefined;
 
   // 계좌 종류로 결제수단을 보완하고, 사업 경비면 세무 태그를 채운다.
-  const accountKind = ctx.state.accounts.find((a) => a.name === (fixedMatch ? fixedMatch.account : account))?.kind;
+  const accountKind = accountsForParse.find((a) => a.name === (fixedMatch ? fixedMatch.account : account))?.kind;
   const payment_method = refinePayment(classification.payment_method, accountKind, classification.flow_type);
   const tax_tag = refineTaxTag({ ...classification, payment_method });
 
@@ -759,15 +757,17 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
   };
 
   const reply = buildReply(parsed, ctx.state, now);
+  const createdNote = createdAccounts.map((item) => `${item.name} 계좌도 새로 추가했어요.`).join(' ');
   const detail = detailOf(parsed, parsed.date);
 
   return {
     tx: parsed,
-    reply,
+    reply: createdNote ? `${reply}\n${createdNote}` : reply,
     detail,
     confidence: classification.confidence,
     missing: [],
     engine,
+    ...(createdAccounts.length ? { createdAccounts } : {}),
   };
 }
 
@@ -827,6 +827,8 @@ export interface ParseManyResult {
   detail: ParseDetail[];
   confidence: number;
   engine: string;
+  /** 이체에서 처음 언급돼 새로 만든 계좌 */
+  createdAccounts?: import('./model').Account[];
 }
 
 /** 줄바꿈은 살리고 나머지 공백만 정리한다. */
@@ -958,13 +960,17 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
   const engine = 'local-ko-rules';
   const lines = normalizeLines(raw);
   const items: ParsedTransaction[] = [];
+  const createdAccounts: Account[] = [];
   let confidence = 0.95;
 
   for (const line of lines) {
     const lineDate = extractDate(normalizeText(line), ctx.now);
     for (const window of lineAmountWindows(line)) {
-      const result = parseLedgerText(window.text, ctx);
+      // 앞줄에서 새로 만든 계좌를 다음 건이 바로 쓸 수 있게 넘겨 준다.
+      const lineCtx: ParseContext = { now: ctx.now, state: { ...ctx.state, accounts: [...ctx.state.accounts, ...createdAccounts] } };
+      const result = parseLedgerText(window.text, lineCtx);
       if (!result.tx) continue;
+      if (result.createdAccounts?.length) createdAccounts.push(...result.createdAccounts);
       const ownDate = extractDate(normalizeText(window.text), ctx.now);
       if (!ownDate && lineDate) result.tx.date = lineDate.iso;
       items.push(result.tx);
@@ -992,6 +998,7 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
       detail: detailOf(items[0], items[0].date),
       confidence,
       engine,
+      ...(createdAccounts.length ? { createdAccounts } : {}),
     };
   }
 
@@ -1007,6 +1014,7 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
     detail,
     confidence,
     engine,
+    ...(createdAccounts.length ? { createdAccounts } : {}),
   };
 }
 
