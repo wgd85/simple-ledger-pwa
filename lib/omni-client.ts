@@ -5,6 +5,7 @@
 import type { Account, LedgerState } from './model';
 import type { ParsedTransaction } from './ai-parser';
 import { txTypeOfFlow } from './ai-parser';
+import { findAccountMentions } from './account-aliases';
 import type { BalanceUpdate, InterpretResult } from './ledger-commands';
 import { toISODate } from './date-utils';
 import { computeSummary } from './finance';
@@ -51,6 +52,8 @@ export function mapAiResponseToInterpretResult(
   payload: AiRawPayload,
   state: LedgerState,
   now: Date,
+  /** 사용자가 쓴 문장 — 계좌 이름은 AI가 아니라 문장에서 먼저 찾는다. */
+  text?: string,
 ): InterpretResult | null {
   if (!payload || typeof payload !== 'object') return null;
 
@@ -118,15 +121,23 @@ export function mapAiResponseToInterpretResult(
 
   if (Array.isArray(payload.transactions) && payload.transactions.length > 0) {
     const today = toISODate(now);
+    const mentions = text ? findAccountMentions(text, state.accounts) : [];
+    // 이체라고 말하지 않았는데 AI가 이체라고 하면 지출로 본다
+    // ("삼성카드로 3만원 결제했어"가 통장 → ?? 이체로 빠져 통장 잔고를 깎지 않게).
+    const transferCue = !text || /(이체|송금|옮겼|옮김|옮겨|이동|보냈|보내|카드값|카드대금|결제대금)/.test(text);
     const items: ParsedTransaction[] = [];
     for (const raw of payload.transactions as AiRawTx[]) {
       const amount = Math.round(Number(raw.amount));
       if (!Number.isFinite(amount) || amount <= 0) continue;
-      const account_code = isAccountCode(raw.account_code) ? raw.account_code : 'EXP_LIVING_SHOP';
-      const meta = ACCOUNT_CODE_META[account_code];
-      const flow_type: FlowType = ['INCOME', 'EXPENSE', 'INVEST', 'TRANSFER'].includes(raw.flow_type as string)
+      let account_code = isAccountCode(raw.account_code) ? raw.account_code : 'EXP_LIVING_SHOP';
+      let flow_type: FlowType = ['INCOME', 'EXPENSE', 'INVEST', 'TRANSFER'].includes(raw.flow_type as string)
         ? (raw.flow_type as FlowType)
-        : meta.flow;
+        : ACCOUNT_CODE_META[account_code].flow;
+      if (flow_type === 'TRANSFER' && !transferCue) {
+        flow_type = 'EXPENSE';
+        if (account_code === 'TRF_INTERNAL') account_code = 'EXP_LIVING_SHOP';
+      }
+      const meta = ACCOUNT_CODE_META[account_code];
       const date = typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : today;
       const merchant = String(raw.merchant_or_desc || raw.merchant || meta.category).trim().slice(0, 40);
       items.push({
@@ -134,7 +145,11 @@ export function mapAiResponseToInterpretResult(
         amount,
         merchant,
         category: meta.category,
-        account: defaultAccountForFlow(flow_type, state.accounts),
+        // 문장에 나온 계좌(예: '삼성카드로')를 기본 계좌보다 먼저 믿는다.
+        account:
+          flow_type === 'TRANSFER'
+            ? defaultAccountForFlow(flow_type, state.accounts)
+            : (mentions[0]?.name ?? defaultAccountForFlow(flow_type, state.accounts)),
         date,
         flow_type,
         account_code,
@@ -212,7 +227,7 @@ export async function tryOmniAiParse(
     if (!res.ok) return null;
     const data = (await res.json()) as { ok?: boolean; result?: AiRawPayload };
     if (!data.ok || !data.result) return null;
-    return mapAiResponseToInterpretResult(data.result, state, now);
+    return mapAiResponseToInterpretResult(data.result, state, now, text);
   } catch {
     return null;
   }

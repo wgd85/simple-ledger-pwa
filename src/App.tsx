@@ -307,7 +307,11 @@ export default function App() {
         result.action === 'ask' ||
         (result.action === 'record' && result.items.some((item) => item.confidence < 0.75 || item.category === '기타'))
       ) {
-        const aiResult = await tryOmniAiParse(text, current, at);
+        const aiResult = await tryOmniAiParse(
+          text,
+          ruleCreated?.length ? { ...current, accounts: [...current.accounts, ...ruleCreated] } : current,
+          at,
+        );
         if (aiResult && (aiResult.action !== 'ask' || result.action === 'ask')) {
           result = ruleCreated?.length ? { ...aiResult, createdAccounts: ruleCreated } : aiResult;
         }

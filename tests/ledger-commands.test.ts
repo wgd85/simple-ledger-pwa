@@ -513,3 +513,41 @@ describe('목록에서 이체 표시', () => {
     expect(result.reply).not.toContain('카드값 520,000원');
   });
 });
+
+describe('AI 응답의 계좌·이체 판단', () => {
+  const now = new Date(2026, 11, 13, 9, 0, 0);
+  const aiTx = (over: Record<string, unknown>) => ({
+    action: 'record',
+    transactions: [{ date: '2026-12-13', merchant_or_desc: '삼성카드 결제', amount: 30000, flow_type: 'EXPENSE', account_code: 'EXP_LIVING_SHOP', confidence: 0.9, ...over }],
+  });
+
+  it('문장에 쓴 카드 이름을 기본 계좌보다 먼저 쓴다', () => {
+    const state = createEmptyState(now);
+    state.accounts.push({ id: 'samsung', name: '삼성카드', kind: 'credit', opening: 0 });
+    const r = mapAiResponseToInterpretResult(aiTx({}), state, now, '삼성카드로 3만원 결제했어');
+    expect(r?.items[0]).toMatchObject({ type: 'expense', account: '삼성카드' });
+  });
+
+  it('이체라고 말하지 않았으면 AI의 TRANSFER를 지출로 바로잡는다', () => {
+    const state = createEmptyState(now);
+    state.accounts.push({ id: 'samsung', name: '삼성카드', kind: 'credit', opening: 0 });
+    const r = mapAiResponseToInterpretResult(
+      aiTx({ flow_type: 'TRANSFER', account_code: 'TRF_INTERNAL' }),
+      state,
+      now,
+      '삼성카드로 3만원 결제했어',
+    );
+    expect(r?.items[0]).toMatchObject({ type: 'expense', account: '삼성카드' });
+    expect(r?.items[0]?.flow_type).toBe('EXPENSE');
+  });
+
+  it('이체라고 말했으면 AI의 TRANSFER를 그대로 둔다', () => {
+    const r = mapAiResponseToInterpretResult(
+      aiTx({ flow_type: 'TRANSFER', account_code: 'TRF_INTERNAL', amount: 100000 }),
+      createEmptyState(now),
+      now,
+      '국민은행에서 카카오뱅크로 10만원 이체했어',
+    );
+    expect(r?.items[0]?.type).toBe('transfer');
+  });
+});
