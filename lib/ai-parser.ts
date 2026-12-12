@@ -995,10 +995,15 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
     };
   }
 
+  // 새로 만든 계좌도 답변 잔고 계산에 넣는다(규칙 파서 단건 답변과 같은 기준).
+  const replyState: LedgerState = createdAccounts.length
+    ? { ...ctx.state, accounts: [...ctx.state.accounts, ...createdAccounts] }
+    : ctx.state;
+
   if (items.length === 1) {
     return {
       items,
-      reply: buildReply(items[0], ctx.state, ctx.now),
+      reply: buildReply(items[0], replyState, ctx.now),
       detail: detailOf(items[0], items[0].date),
       confidence,
       engine,
@@ -1014,7 +1019,7 @@ export function parseLedgerTextMany(raw: string, ctx: ParseContext): ParseManyRe
 
   return {
     items,
-    reply: buildManyReply(items, ctx.state, ctx.now),
+    reply: buildManyReply(items, replyState, ctx.now),
     detail,
     confidence,
     engine,
