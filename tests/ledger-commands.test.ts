@@ -451,3 +451,53 @@ describe('최근 내역 조회', () => {
     expect(result.reply).not.toContain('최근');
   });
 });
+
+describe('"뭐 썼어" 기간별 내역', () => {
+  it('"오늘 뭐 썼어?"는 오늘 쓴 것만 나열하고 합계를 말한다', () => {
+    const result = interpretLedgerInput('오늘 뭐 썼어?', ctxOf());
+    expect(result.action).toBe('query');
+    expect(result.reply).toContain('오늘에 쓴 내역 3건이에요');
+    expect(result.reply).toContain('치과');
+    expect(result.reply).toContain('메가커피');
+    // 어제(12/2) 이마트와 지난달 백반집은 오늘 내역이 아니다.
+    expect(result.reply).not.toContain('이마트');
+    expect(result.reply).not.toContain('백반집');
+    expect(result.reply).toContain('지출 합계 29,800원이에요');
+  });
+
+  it('"이번 주 뭐 썼어?"는 월요일부터 오늘까지만 센다', () => {
+    const result = interpretLedgerInput('이번 주 뭐 썼어?', ctxOf());
+    expect(result.reply).toContain('이번 주에 쓴 내역 4건이에요');
+    expect(result.reply).toContain('이마트');
+    expect(result.reply).not.toContain('백반집');
+  });
+
+  it('"지난달 뭐 썼어?"는 지난달 기록만 보여 준다', () => {
+    const result = interpretLedgerInput('지난달 뭐 썼어?', ctxOf());
+    expect(result.reply).toContain('지난달에 쓴 내역 1건이에요');
+    expect(result.reply).toContain('백반집');
+    expect(result.reply).not.toContain('치과');
+  });
+
+  it('기록이 없는 날은 다음 입력을 안내한다', () => {
+    const result = interpretLedgerInput('어제 뭐 샀어?', ctxOf());
+    expect(result.reply).toContain('어제에는 아직 기록이 없어요');
+  });
+
+  it('"뭐에 제일 많이 썼어?"는 목록이 아니라 가장 큰 분류로 답한다', () => {
+    const result = interpretLedgerInput('이번 달 뭐에 제일 많이 썼어?', ctxOf());
+    expect(result.reply).toBe('이번 달 가장 많이 쓴 건 의료 21,700원이에요.');
+  });
+
+  it('"오늘 내역 뭐야"는 기간을 지켜 오늘 것만 보여 준다', () => {
+    const result = interpretLedgerInput('오늘 내역 뭐야', ctxOf());
+    expect(result.reply).toContain('오늘 3건이에요');
+    expect(result.reply).not.toContain('이마트');
+  });
+
+  it('금액을 묻는 "이번 달 얼마 썼어"는 그대로 질의로 답한다', () => {
+    const result = interpretLedgerInput('이번 달 얼마 썼어', ctxOf());
+    expect(result.reply).toContain('41,800원');
+    expect(result.reply).toContain('가장 많이 쓴 건');
+  });
+});

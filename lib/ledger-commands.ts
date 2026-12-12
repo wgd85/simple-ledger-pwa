@@ -18,6 +18,7 @@ import {
   parseLedgerTextMany,
 } from './ai-parser';
 import { addDays, startOfDay, toISODate } from './date-utils';
+import { ACCOUNT_ALIASES, aliasesOf } from './account-aliases';
 import { josa } from './josa';
 import { computeSummary, sortTransactions } from './finance';
 import { wonKo, wonShort } from './format';
@@ -53,6 +54,8 @@ export interface InterpretResult {
   edits?: EditPair[];
   deleted?: Tx[];
   balances?: BalanceUpdate[];
+  /** "농협에서 국민은행으로 이체"처럼 기록 중 처음 만들어진 계좌 */
+  createdAccounts?: Account[];
   chips?: string[];
 }
 
@@ -232,55 +235,11 @@ const BALANCE_ASK = /(얼마|몇|알려|궁금|어때|뭐야|뭔가|인가|일�
 /** 카드·은행 알림 문자 속 '잔액'은 거래 기록으로 넘긴다. */
 const BALANCE_NOISE = /(승인|입금|출금|결제|거래|이체|송금|일시불|취소|충전|알림|사용|자동결제|잔액부족|내역)/;
 
-const BALANCE_ALIASES: Record<string, string[]> = {
-  국민은행: ['KB국민은행', 'KB국민', 'kb국민', '국민은행', '국민은행통장', '국민'],
-  카카오뱅크: ['카카오뱅크', '카카오 뱅크', '카뱅'],
-  토스뱅크: ['토스뱅크', '토스 뱅크', '토뱅'],
-  농협은행: ['NH농협은행', 'NH농협', 'nh농협', '농협은행', '농협중앙회', '농협'],
-  신한은행: ['신한은행', '신한 뱅크', '쏠뱅크'],
-  하나은행: ['KEB하나은행', 'KEB하나', '하나은행'],
-  우리은행: ['우리은행', '우리 뱅크'],
-  기업은행: ['IBK기업은행', 'IBK기업', '기업은행', 'IBK'],
-  케이뱅크: ['케이뱅크', 'K뱅크', 'k뱅크'],
-  새마을금고: ['새마을금고', 'MG새마을금고', '새마을'],
-  신협: ['신협', '신협은행'],
-  우체국: ['우체국', '우체국예금', '우체국은행'],
-  수협은행: ['수협은행', '수협'],
-  SC제일은행: ['SC제일은행', 'sc제일은행', '제일은행'],
-  씨티은행: ['씨티은행', '한국씨티은행'],
-  iM뱅크: ['iM뱅크', '대구은행', 'DGB대구은행'],
-  부산은행: ['부산은행', 'BNK부산은행'],
-  경남은행: ['경남은행', 'BNK경남은행'],
-  광주은행: ['광주은행'],
-  전북은행: ['전북은행'],
-  제주은행: ['제주은행'],
-  토스: ['토스머니', '토스페이', '토스'],
-  네이버페이: ['네이버페이', '네페'],
-  카카오페이: ['카카오페이', '카페'],
-  현금: ['현금', '현찰', '지갑'],
-  국민카드: ['국민카드', 'KB국민카드', 'kb국민카드'],
-  신한카드: ['신한카드', '신한 카드', '신한'],
-  삼성카드: ['삼성카드', '삼성 카드'],
-  현대카드: ['현대카드', '현대 카드'],
-  롯데카드: ['롯데카드', '롯데 카드'],
-  하나카드: ['하나카드', '하나 카드'],
-  우리카드: ['우리카드', '우리 카드'],
-  비씨카드: ['비씨카드', 'BC카드', 'bc카드'],
-  농협카드: ['농협카드', 'NH농협카드', 'NH카드', 'nh카드'],
-  토스카드: ['토스카드', '토스뱅크카드'],
-};
-
-const CREDIT_NAMES = new Set([
-  '국민카드', '신한카드', '삼성카드', '현대카드', '롯데카드',
-  '하나카드', '우리카드', '비씨카드', '농협카드', '토스카드',
-]);
-
 /** 문장에 나온 계좌 이름 중 가장 긴 표기를 고른다("국민카드"가 "국민"보다 우선). */
 function matchBalanceAccount(text: string, accounts: Account[]): Account | null {
   let best: { account: Account; length: number } | null = null;
   for (const account of accounts) {
-    const aliases = [account.name, ...(BALANCE_ALIASES[account.name] ?? [])];
-    for (const alias of aliases) {
+    for (const alias of aliasesOf(account.name)) {
       if (!alias || !text.includes(alias)) continue;
       if (!best || alias.length > best.length) best = { account, length: alias.length };
     }
@@ -291,15 +250,16 @@ function matchBalanceAccount(text: string, accounts: Account[]): Account | null 
 /** 기존 계좌에 없을 때 알려진 은행/카드 이름이나 "OO은행/카드 잔고"에서 새 계좌를 만든다. */
 function inferNewAccountForBalance(text: string, accounts: Account[], now: Date): Account | null {
   const existing = new Set(accounts.map((a) => a.name));
-  let best: { name: string; length: number } | null = null;
-  for (const [canonical, aliases] of Object.entries(BALANCE_ALIASES)) {
-    if (existing.has(canonical)) continue;
-    for (const alias of aliases) {
+  let best: { entry: (typeof ACCOUNT_ALIASES)[number]; length: number } | null = null;
+  for (const entry of ACCOUNT_ALIASES) {
+    if (existing.has(entry.name)) continue;
+    for (const alias of [entry.name, ...entry.aliases]) {
       if (!text.includes(alias)) continue;
-      if (!best || alias.length > best.length) best = { name: canonical, length: alias.length };
+      if (!best || alias.length > best.length) best = { entry, length: alias.length };
     }
   }
-  let name = best?.name ?? '';
+  let name = best?.entry.name ?? '';
+  let kind: Account['kind'] = best?.entry.kind ?? 'bank';
   if (!name) {
     const word = BALANCE_WORD.exec(text);
     if (word) {
@@ -312,12 +272,14 @@ function inferNewAccountForBalance(text: string, accounts: Account[], now: Date)
     }
   }
   if (!name || existing.has(name)) return null;
-  const kind: Account['kind'] =
-    CREDIT_NAMES.has(name) || name.endsWith('카드')
-      ? 'credit'
-      : name === '현금'
-        ? 'cash'
-        : 'bank';
+  if (!best) {
+    kind =
+      name.endsWith('카드')
+        ? 'credit'
+        : name === '현금'
+          ? 'cash'
+          : 'bank';
+  }
   return {
     id: `acc-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name,
@@ -565,13 +527,20 @@ function parseRecentListCommand(text: string, ctx: ParseContext): InterpretResul
 
   const countMatch = /(\d{1,2})\s*건/.exec(text);
   const limit = Math.min(Math.max(countMatch ? Number(countMatch[1]) : 3, 1), 10);
-  const rows = sortTransactions(ctx.state.transactions).slice(0, limit);
+  // "오늘 내역 뭐야"처럼 기간을 말했으면 그 기간만 보여 준다.
+  const period = hasExplicitPeriod(text) ? resolvePeriod(text, ctx.now) : null;
+  const pool = period
+    ? ctx.state.transactions.filter((tx) => tx.date >= period.from && tx.date <= period.to)
+    : ctx.state.transactions;
+  const rows = sortTransactions(pool).slice(0, limit);
 
   if (!rows.length) {
     return {
       action: 'query',
       items: [],
-      reply: '아직 기록이 없어요. "커피 4,500원"처럼 한 줄로 말하면 제가 분류해서 넣어 둘게요.',
+      reply: period
+        ? `${period.label}에는 아직 기록이 없어요. "커피 4,500원"처럼 한 줄로 말하면 제가 분류해서 넣어 둘게요.`
+        : '아직 기록이 없어요. "커피 4,500원"처럼 한 줄로 말하면 제가 분류해서 넣어 둘게요.',
       detail: [{ label: '건수', value: '0건' }],
       confidence: 0.9,
       engine: 'local-ko-rules',
@@ -588,7 +557,11 @@ function parseRecentListCommand(text: string, ctx: ParseContext): InterpretResul
   return {
     action: 'query',
     items: [],
-    reply: [`최근 ${rows.length}건이에요.`, ...lines, expenseTotal ? `이 중 지출은 ${wonKo(expenseTotal)}이에요.` : ''].filter(Boolean).join('\n'),
+    reply: [
+      period ? `${period.label} ${rows.length}건이에요.` : `최근 ${rows.length}건이에요.`,
+      ...lines,
+      expenseTotal ? `이 중 지출은 ${wonKo(expenseTotal)}이에요.` : '',
+    ].filter(Boolean).join('\n'),
     detail: [
       { label: '건수', value: `${rows.length}건` },
       ...(expenseTotal ? [{ label: '지출', value: wonKo(expenseTotal) }] : []),
@@ -665,6 +638,110 @@ function parseQueryCommand(text: string, ctx: ParseContext): InterpretResult | n
   };
 }
 
+/** 기간을 콕 집은 말이 있는지("오늘", "이번 주", "지난달" …) */
+function hasExplicitPeriod(text: string): boolean {
+  return /(오늘|금일|어제|어저께|그저께|그제|엊그제|이번\s*주|지난\s*주|저번\s*주|이번\s*달|이달|금월|지난\s*달|저번\s*달|올해|금년|작년|지난해)/.test(text);
+}
+
+/** "오늘 뭐 썼어?"·"이번 주 뭐 샀어" — 그 기간에 쓴 내역을 바로 나열한다. */
+function parseSpendListCommand(text: string, ctx: ParseContext): InterpretResult | null {
+  if (/(얼마|합계|총액|몇\s*원)/.test(text)) return null;
+  const wantsList =
+    /(?:뭐|뭘|무엇|무슨)(?:에|로|를|은|는|가|이|한|하)?\s*(?:샀|썼|쓰|사|결제|지출|나갔|질렀)/.test(text) ||
+    /(?:쓴|결제한|샀던)\s*(?:거|것|내역|기록)/.test(text) ||
+    (/(제일|가장|많이)/.test(text) && /(뭐|뭘|무엇|무슨|어디)/.test(text));
+  if (!wantsList) return null;
+
+  const period = resolvePeriod(text, ctx.now);
+  const rows = sortTransactions(
+    ctx.state.transactions.filter((tx) => tx.date >= period.from && tx.date <= period.to),
+  );
+  const spent = rows.filter((tx) => tx.type === 'expense' || tx.type === 'invest');
+
+  // "이번 달 뭐에 제일 많이 썼어?" — 목록 대신 가장 큰 분류 하나로 답한다.
+  if (/(제일|가장|많이)/.test(text)) {
+    const top = topCategoryOf(rows);
+    if (!top) {
+      return {
+        action: 'query',
+        items: [],
+        reply: `${period.label}에는 지출 기록이 없어요.`,
+        detail: [{ label: '기간', value: period.label }, { label: '지출', value: wonKo(0) }],
+        confidence: 0.9,
+        engine: 'local-ko-rules',
+      };
+    }
+    return {
+      action: 'query',
+      items: [],
+      reply: `${period.label} 가장 많이 쓴 건 ${top.category} ${wonKo(top.amount)}이에요.`,
+      detail: [
+        { label: '기간', value: period.label },
+        { label: '가장 큰 분류', value: `${top.category} ${wonKo(top.amount)}` },
+      ],
+      confidence: 0.9,
+      engine: 'local-ko-rules',
+    };
+  }
+
+  if (!spent.length) {
+    if (!rows.length) {
+      return {
+        action: 'query',
+        items: [],
+        reply: `${period.label}에는 아직 기록이 없어요. "커피 4,500원"처럼 한 줄로 말하면 바로 넣어 둘게요.`,
+        detail: [{ label: '기간', value: period.label }, { label: '건수', value: '0건' }],
+        confidence: 0.9,
+        engine: 'local-ko-rules',
+      };
+    }
+    const income = rows
+      .filter((tx) => tx.type === 'income')
+      .reduce((acc, tx) => acc + tx.amount, 0);
+    return {
+      action: 'query',
+      items: [],
+      reply: `${period.label}에는 지출 기록이 없어요.${income ? ` 수입은 ${wonKo(income)}이에요.` : ''}`,
+      detail: [{ label: '기간', value: period.label }, { label: '지출', value: wonKo(0) }],
+      confidence: 0.9,
+      engine: 'local-ko-rules',
+    };
+  }
+
+  const shown = spent.slice(0, 10);
+  const lines = shown.map((tx) => {
+    const [, month, day] = tx.date.split('-');
+    const label = tx.type === 'invest' ? '저축·투자' : tx.merchant;
+    return `· ${Number(month)}월 ${Number(day)}일 ${label} ${wonKo(tx.amount)}`;
+  });
+  if (spent.length > shown.length) lines.push(`…외 ${spent.length - shown.length}건`);
+
+  const expense = spent.filter((tx) => tx.type === 'expense').reduce((acc, tx) => acc + tx.amount, 0);
+  const invest = spent.filter((tx) => tx.type === 'invest').reduce((acc, tx) => acc + tx.amount, 0);
+  const tail = [
+    expense ? `지출 합계 ${wonKo(expense)}` : '',
+    invest ? `저축·투자 ${wonKo(invest)}` : '',
+  ].filter(Boolean).join(', ');
+
+  return {
+    action: 'query',
+    items: [],
+    reply: [
+      `${period.label}에 쓴 내역 ${spent.length}건이에요.`,
+      ...lines,
+      tail ? `${tail}이에요.` : '',
+    ].filter(Boolean).join('\n'),
+    detail: [
+      { label: '기간', value: period.label },
+      { label: '건수', value: `${spent.length}건` },
+      ...(expense ? [{ label: '지출', value: wonKo(expense) }] : []),
+    ],
+    confidence: 0.91,
+    engine: 'local-ko-rules',
+    chips: ['이번 달 전체 지출 얼마야?'],
+  };
+}
+
 function topCategoryOf(rows: Tx[]): { category: string; amount: number } | null {
   const totals = new Map<string, number>();
   for (const tx of rows) {
@@ -695,6 +772,9 @@ export function interpretLedgerInput(raw: string, ctx: ParseContext): InterpretR
   const edited = parseEditCommand(text, ctx);
   if (edited) return edited;
 
+  const spendList = parseSpendListCommand(text, ctx);
+  if (spendList) return spendList;
+
   const recentList = parseRecentListCommand(text, ctx);
   if (recentList) return recentList;
 
@@ -702,12 +782,14 @@ export function interpretLedgerInput(raw: string, ctx: ParseContext): InterpretR
   if (queried) return queried;
 
   const many = parseLedgerTextMany(raw, ctx);
+  const createdNote = (many.createdAccounts ?? []).map((item) => `${item.name} 계좌도 새로 추가했어요.`).join(' ');
   return {
     action: many.items.length ? 'record' : 'ask',
     items: many.items,
-    reply: many.reply,
+    reply: createdNote && !many.reply.includes('새로 추가했어요') ? `${many.reply}\n${createdNote}` : many.reply,
     detail: many.detail,
     confidence: many.confidence,
     engine: many.engine,
+    ...(many.createdAccounts?.length ? { createdAccounts: many.createdAccounts } : {}),
   };
 }

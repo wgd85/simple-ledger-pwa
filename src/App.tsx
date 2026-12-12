@@ -301,21 +301,28 @@ export default function App() {
 
       const at = new Date();
       let result = interpretLedgerInput(text, { now: at, state: current });
+      // 규칙 파서가 새로 만든 계좌는 AI가 답을 대신해도 남겨 둔다(거래가 없는 계좌를 가리키지 않게).
+      const ruleCreated = result.createdAccounts;
       if (
         result.action === 'ask' ||
         (result.action === 'record' && result.items.some((item) => item.confidence < 0.75 || item.category === '기타'))
       ) {
         const aiResult = await tryOmniAiParse(text, current, at);
         if (aiResult && (aiResult.action !== 'ask' || result.action === 'ask')) {
-          result = aiResult;
+          result = ruleCreated?.length ? { ...aiResult, createdAccounts: ruleCreated } : aiResult;
         }
       }
       let next = current;
 
       if (result.action === 'record' && result.items.length) {
         const txs = result.items.map((item) => parsedToTx(item, at, source));
+        // 이체 도중 처음 나온 계좌는 함께 추가한다("농협에서 국민은행으로 이체").
+        const created = (result.createdAccounts ?? []).filter(
+          (account) => !current.accounts.some((item) => item.name === account.name),
+        );
         next = {
           ...current,
+          accounts: created.length ? [...current.accounts, ...created] : current.accounts,
           transactions: [...current.transactions, ...txs],
           updatedAt: at.toISOString(),
         };
