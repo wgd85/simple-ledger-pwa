@@ -756,7 +756,11 @@ export function parseLedgerText(raw: string, ctx: ParseContext): ParseResult {
     confidence: classification.confidence,
   };
 
-  const reply = buildReply(parsed, ctx.state, now);
+  // 새로 만든 계좌도 답변의 잔고 계산에 넣는다(안 넣으면 이체 금액만큼 총 잔고가 부풀어 보인다).
+  const replyState: LedgerState = createdAccounts.length
+    ? { ...ctx.state, accounts: accountsForParse }
+    : ctx.state;
+  const reply = buildReply(parsed, replyState, now);
   const createdNote = createdAccounts.map((item) => `${item.name} 계좌도 새로 추가했어요.`).join(' ');
   const detail = detailOf(parsed, parsed.date);
 

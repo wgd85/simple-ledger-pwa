@@ -501,3 +501,15 @@ describe('"뭐 썼어" 기간별 내역', () => {
     expect(result.reply).toContain('가장 많이 쓴 건');
   });
 });
+
+describe('목록에서 이체 표시', () => {
+  it('이체는 상점 대신 "통장 → 카드 이체"로 보여 준다', () => {
+    const state = baseState();
+    state.transactions.push(
+      tx({ type: 'transfer', amount: 520000, merchant: '카드값', category: '이체', account: '국민은행', toAccount: '국민카드', date: '2026-12-05', createdAt: '2026-12-05T09:30:00.000Z' }),
+    );
+    const result = interpretLedgerInput('오늘 내역 뭐야', { now: NOW, state });
+    expect(result.reply).toContain('국민은행 → 국민카드 이체 520,000원');
+    expect(result.reply).not.toContain('카드값 520,000원');
+  });
+});

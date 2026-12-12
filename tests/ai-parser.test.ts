@@ -323,3 +323,12 @@ describe('계좌 별칭·미등록 계좌', () => {
     expect(result.createdAccounts?.map((a) => a.name)).toEqual(['농협은행']);
   });
 });
+
+describe('새로 만든 계좌의 답변 잔고', () => {
+  it('이체로 만든 계좌도 총 잔고 계산에 넣는다', () => {
+    const s = createEmptyState(NOW, 0);
+    const result = parseLedgerText('농협에서 국민은행으로 10만원 이체했어', { now: NOW, state: s });
+    // 농협은행 -100,000 + 국민은행 +100,000 = 총 0원 (이체로 돈이 생기지 않는다)
+    expect(result.reply).toContain('총 잔고는 0원이에요');
+  });
+});

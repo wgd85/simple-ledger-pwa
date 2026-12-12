@@ -550,7 +550,7 @@ function parseRecentListCommand(text: string, ctx: ParseContext): InterpretResul
   const lines = rows.map((tx) => {
     const [, month, day] = tx.date.split('-');
     const sign = tx.type === 'income' ? '+' : '';
-    return `· ${Number(month)}월 ${Number(day)}일 ${tx.merchant} ${sign}${wonKo(tx.amount)}`;
+    return `· ${Number(month)}월 ${Number(day)}일 ${listLabelOf(tx)} ${sign}${wonKo(tx.amount)}`;
   });
   const expenseTotal = rows.filter((tx) => tx.type === 'expense').reduce((acc, tx) => acc + tx.amount, 0);
 
@@ -711,7 +711,7 @@ function parseSpendListCommand(text: string, ctx: ParseContext): InterpretResult
   const shown = spent.slice(0, 10);
   const lines = shown.map((tx) => {
     const [, month, day] = tx.date.split('-');
-    const label = tx.type === 'invest' ? '저축·투자' : tx.merchant;
+    const label = tx.type === 'invest' ? '저축·투자' : listLabelOf(tx);
     return `· ${Number(month)}월 ${Number(day)}일 ${label} ${wonKo(tx.amount)}`;
   });
   if (spent.length > shown.length) lines.push(`…외 ${spent.length - shown.length}건`);
@@ -740,6 +740,13 @@ function parseSpendListCommand(text: string, ctx: ParseContext): InterpretResult
     engine: 'local-ko-rules',
     chips: ['이번 달 전체 지출 얼마야?'],
   };
+}
+
+/** 목록 한 줄의 이름 — 이체는 상점 대신 "통장 → 카드"로 보여 준다. */
+function listLabelOf(tx: Tx): string {
+  if (tx.type === 'transfer' && tx.toAccount) return `${tx.account} → ${tx.toAccount} 이체`;
+  if (tx.type === 'income') return tx.merchant || '입금';
+  return tx.merchant || tx.category;
 }
 
 function topCategoryOf(rows: Tx[]): { category: string; amount: number } | null {
